@@ -132,6 +132,12 @@ def test_pair_from_symbol():
     assert bs._pair_from_symbol("ETH/USDT") == ("ETH", "USDT")
 
 
+def test_tradingview_bingx_url():
+    url = bs._tradingview_bingx_url("EWZS/USDT:USDT")
+    assert url == "https://www.tradingview.com/symbols/EWZSUSDT.P/?exchange=BINGX"
+    assert "exchange=BINGX" in bs._tradingview_bingx_url("BTC/USDT:USDT")
+
+
 def test_format_msk_time_variants():
     assert bs._format_msk_time(None) == "n/a"
     assert "(МСК)" in bs._format_msk_time(1_700_000_000)

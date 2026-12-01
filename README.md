@@ -7,7 +7,7 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 | Сигнал | Суть |
 |--------|------|
 | **SMS** (Failed Swing) | Ложный слом: паттерн HH→LH (шорт) или LL→HL (лонг) в момент подтверждения пивота |
-| **Breakout** | Пробой блока с закреплением после BOS (Breakout & Close) |
+| **Breakout** | Пробой блока с ретестом после BOS (Breakout & Close) |
 | **A+ (OTE)** | Временно отключён в сканере (код сохранён) |
 
 **Снайперский** сигнал — направление совпадает с трендом 1D и 4H.  
@@ -59,13 +59,25 @@ pip install -r requirements.txt
 pytest -q
 ```
 
+## Индикатор TradingView
+
+Файл: [`indicators/SMS_Breakout_BingX.pine`](indicators/SMS_Breakout_BingX.pine) — **Pine Script v6**
+
+1. Открой график **BingX** (например `BINGX:BTCUSDT.P`) на **1H**
+2. Pine Editor → вставь весь код из файла → Save → Add to chart
+3. Сигналы: `SMS↑/SMS↓`, `BRK↑/BRK↓` — те же фильтры, что у бота (пивоты 5/5, объём, рендж, размер блока)
+
+В Telegram-алерте кнопка ведёт на монету BingX, например:  
+`https://www.tradingview.com/symbols/EWZSUSDT.P/?exchange=BINGX`
+
 ## Структура
 
 ```
-bingx_scanner.py   # основной сканер, сигналы, Telegram
-send_history.py    # разовая рассылка истории
-test_history.py    # проверка SMS по локальным CSV
-tests/             # юнит-тесты
+bingx_scanner.py                    # основной сканер, сигналы, Telegram
+indicators/SMS_Breakout_BingX.pine  # индикатор-зеркало для TradingView
+send_history.py                     # разовая рассылка истории
+test_history.py                     # проверка SMS по локальным CSV
+tests/                              # юнит-тесты
 requirements.txt
 .env.example
 ```

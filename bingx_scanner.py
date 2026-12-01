@@ -785,6 +785,15 @@ def _pair_from_symbol(symbol: str) -> tuple[str, str]:
     return base, quote
 
 
+def _tradingview_bingx_url(symbol: str) -> str:
+    """Ссылка на монету BingX на TradingView, напр. .../symbols/EWZSUSDT.P/?exchange=BINGX"""
+    base, quote = _pair_from_symbol(symbol)
+    return (
+        f"https://www.tradingview.com/symbols/{base}{quote}.P/"
+        f"?exchange=BINGX"
+    )
+
+
 def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
     """SMS + Breakout на 1h; снайпер если тренд 1d и 4h совпадают с направлением."""
     ex = exchange or _make_exchange()
@@ -974,8 +983,7 @@ def send_telegram_alert(signal: dict) -> bool:
             header = f"⚠️ СИГНАЛ ({html.escape(signal_type)})"
             description = ""
 
-        base, quote_ccy = _pair_from_symbol(symbol)
-        tv_url = f"https://www.tradingview.com/chart/?symbol={base}{quote_ccy}.P&interval=60"
+        tv_url = _tradingview_bingx_url(symbol)
 
         lines = [
             header,
@@ -1003,7 +1011,7 @@ def send_telegram_alert(signal: dict) -> bool:
                 "disable_web_page_preview": True,
                 "reply_markup": {
                     "inline_keyboard": [
-                        [{"text": "📈 TradingView 1H", "url": tv_url}],
+                        [{"text": "📈 BingX · TradingView", "url": tv_url}],
                     ]
                 },
             },
