@@ -164,6 +164,7 @@ pytest -q
 ```
 bingx_scanner.py                 # сканер, сигналы, Telegram-меню, сон, настройки
 тест стратегии/                  # бэктест SMS+Breakout (backtest.py)
+все мысли/                       # память проекта для AI и документации
 indicators/SMS_Breakout_BingX.pine
 INDICATOR.md                     # инструкция по индикатору
 send_history.py
