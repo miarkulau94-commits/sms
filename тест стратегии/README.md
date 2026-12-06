@@ -38,6 +38,8 @@ python "тест стратегии/backtest.py" --universe cmc200 --tag 200 --f
 
 ## Результаты
 
+Файлы отчётов **локальные** (в `.gitignore`): не коммитить / не пушить без явной команды.
+
 | ТФ | Файлы |
 |----|--------|
 | 1h | `backtest_results.txt`, `backtest_trades.csv` |

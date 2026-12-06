@@ -7,3 +7,7 @@ venv/
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Локальные отчёты бэктеста — не коммитить без явной команды
+тест стратегии/backtest_results*.txt
+тест стратегии/backtest_trades*.csv
