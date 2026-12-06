@@ -1080,7 +1080,7 @@ if __name__ == "__main__":
         help="после алерта вход только лимитом по Entry бота (без маркета)",
     )
     parser.add_argument("--pivot-left", type=int, default=None, help="Pivot Left (default 6)")
-    parser.add_argument("--pivot-right", type=int, default=None, help="Pivot Right (0 = без ожидания)")
+    parser.add_argument("--pivot-right", type=int, default=None, help="Pivot Right (default 1)")
     args = parser.parse_args()
 
     if args.compound:

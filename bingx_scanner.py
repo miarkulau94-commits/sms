@@ -46,7 +46,7 @@ CONFIRM_TTL_SEC = 60
 DEFAULT_PIVOT_LEFT = 6
 DEFAULT_PIVOT_RIGHT = 1
 PIVOT_LEFT_MIN, PIVOT_LEFT_MAX = 1, 20
-PIVOT_RIGHT_MIN, PIVOT_RIGHT_MAX = 0, 10  # 0 = пивот без ожидания правых свечей (быстрее алерт)
+PIVOT_RIGHT_MIN, PIVOT_RIGHT_MAX = 1, 10
 
 DEFAULT_BOT_SETTINGS: dict = {
     "paused": False,
@@ -372,22 +372,15 @@ def find_pivots(
     low = df["low"].to_numpy()
     ts = df["timestamp"]
 
-    # right=0: пивот на текущей свече без подтверждения справа (алерт раньше, больше шума)
     for i in range(left, n - right):
         h = high[i]
         left_ok_h = bool(h > high[i - left : i].max()) if left > 0 else True
-        if right == 0:
-            right_ok_h = True
-        else:
-            right_ok_h = bool(h > high[i + 1 : i + right + 1].max())
+        right_ok_h = bool(h > high[i + 1 : i + right + 1].max())
         if left_ok_h and right_ok_h:
             highs.append({"index": i, "price": float(h), "timestamp": ts.iloc[i]})
         l = low[i]
         left_ok_l = bool(l < low[i - left : i].min()) if left > 0 else True
-        if right == 0:
-            right_ok_l = True
-        else:
-            right_ok_l = bool(l < low[i + 1 : i + right + 1].min())
+        right_ok_l = bool(l < low[i + 1 : i + right + 1].min())
         if left_ok_l and right_ok_l:
             lows.append({"index": i, "price": float(l), "timestamp": ts.iloc[i]})
 
@@ -1458,7 +1451,7 @@ def _pivot_left_keyboard() -> dict:
 
 
 def _pivot_right_keyboard() -> dict:
-    vals = (0, 1, 2, 3, 4, 5)
+    vals = (1, 2, 3, 4, 5)
     row = [{"text": str(v), "callback_data": f"pr:{v}"} for v in vals]
     return {
         "inline_keyboard": [

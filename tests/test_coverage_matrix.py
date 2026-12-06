@@ -278,7 +278,7 @@ def test_constants_cover_runtime_settings():
     assert bs.CONFIRM_TTL_SEC == 60
     assert bs.SETTINGS_PATH.name == "bot_settings.json"
     assert bs.PIVOT_LEFT_MIN == 1 and bs.PIVOT_LEFT_MAX == 20
-    assert bs.PIVOT_RIGHT_MIN == 0 and bs.PIVOT_RIGHT_MAX == 10
+    assert bs.PIVOT_RIGHT_MIN == 1 and bs.PIVOT_RIGHT_MAX == 10
 
 
 def test_run_bot_paused_loop_then_exit(monkeypatch):
