@@ -308,6 +308,9 @@ def test_bot_menu_commands_list():
     ]
     assert bs.DEFAULT_PIVOT_LEFT == 6
     assert bs.DEFAULT_PIVOT_RIGHT == 1
+    for item in bs.BOT_MENU_COMMANDS:
+        assert 3 <= len(item["description"]) <= 256
+        assert any(ch in item["description"] for ch in "📊⏸▶️⏱📐❓")
 
 
 def test_normalize_command_strips_bot_username():
@@ -318,16 +321,20 @@ def test_normalize_command_strips_bot_username():
 
 def test_set_bot_menu_commands(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "tok")
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "42")
     called = []
 
     def fake_api(method, payload=None):
-        called.append((method, payload))
+        called.append((method, payload or {}))
         return {"ok": True}
 
     monkeypatch.setattr(bs, "_tg_api", fake_api)
     assert bs.set_bot_menu_commands() is True
-    assert called[0][0] == "setMyCommands"
-    assert called[0][1]["commands"] == bs.BOT_MENU_COMMANDS
+    methods = [m for m, _ in called]
+    assert methods.count("deleteMyCommands") >= 2
+    assert methods.count("setMyCommands") >= 2
+    set_payloads = [p for m, p in called if m == "setMyCommands"]
+    assert all(p["commands"] == bs.BOT_MENU_COMMANDS for p in set_payloads)
 
 
 def test_status_and_help_text(monkeypatch):
@@ -342,8 +349,9 @@ def test_status_and_help_text(monkeypatch):
     assert "4h" in st
     assert "Left=<b>6</b>" in st and "Right=<b>1</b>" in st
     help_t = bs._help_text()
-    assert "/pause" in help_t and "подтвержд" in help_t.lower()
+    assert "/pause" in help_t and "Подтвердить" in help_t
     assert "/pivots" in help_t
+    assert "☰ Меню" in help_t or "Меню" in help_t
 
 
 def test_new_confirm_token_expires_old(monkeypatch):

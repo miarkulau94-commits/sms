@@ -1288,18 +1288,18 @@ _MODE_PRESETS: dict[str, list[str]] = {
     "all": ["1h", "4h", "1d"],
 }
 
-# Команды кнопки «Меню» слева внизу в Telegram
+# Команды кнопки «Меню» слева внизу (description ≤ 256; слева подсказка, справа /cmd)
 BOT_MENU_COMMANDS: list[dict[str, str]] = [
-    {"command": "status", "description": "Статус бота"},
-    {"command": "pause", "description": "Пауза сканирования"},
-    {"command": "resume", "description": "Возобновить сканирование"},
-    {"command": "mode_1h", "description": "Поиск сигналов: 1h"},
-    {"command": "mode_4h", "description": "Поиск сигналов: 4h"},
-    {"command": "mode_1d", "description": "Поиск сигналов: 1d"},
-    {"command": "mode_4h1d", "description": "Поиск сигналов: 4h + 1d"},
-    {"command": "mode_all", "description": "Поиск сигналов: 1h + 4h + 1d"},
-    {"command": "pivots", "description": "Настроить Pivot Left / Right"},
-    {"command": "help", "description": "Справка"},
+    {"command": "status", "description": "📊 Статус — пауза, ТФ, пивоты, сон"},
+    {"command": "pause", "description": "⏸ Пауза сканов (процесс жив)"},
+    {"command": "resume", "description": "▶️ Снять паузу и сканировать"},
+    {"command": "mode_1h", "description": "⏱ Поиск на 1h · снайпер = 4h+1d"},
+    {"command": "mode_4h", "description": "⏱ Поиск на 4h · снайпер = 1d"},
+    {"command": "mode_1d", "description": "⏱ Поиск на 1d · без старшего фильтра"},
+    {"command": "mode_4h1d", "description": "⏱ Поиск на 4h + 1d вместе"},
+    {"command": "mode_all", "description": "⏱ Поиск на всех ТФ: 1h+4h+1d"},
+    {"command": "pivots", "description": "📐 Пивоты Left/Right (дефолт 6/1)"},
+    {"command": "help", "description": "❓ Справка по командам и подтверждению"},
 ]
 
 
@@ -1319,9 +1319,30 @@ def _normalize_command(text: str) -> str:
 
 
 def set_bot_menu_commands() -> bool:
-    """Регистрирует команды в системном «Меню» Telegram (слева внизу)."""
-    data = _tg_api("setMyCommands", {"commands": BOT_MENU_COMMANDS})
-    if data:
+    """Сбрасывает старое меню и регистрирует команды (default + private + chat)."""
+    _tg_api("deleteMyCommands", {})
+    _tg_api("deleteMyCommands", {"scope": {"type": "all_private_chats"}})
+    scopes: list[dict | None] = [
+        None,
+        {"type": "all_private_chats"},
+    ]
+    chat_id = str(TELEGRAM_CHAT_ID or "").strip()
+    if chat_id.lstrip("-").isdigit():
+        scopes.append({"type": "chat", "chat_id": int(chat_id)})
+        _tg_api(
+            "deleteMyCommands",
+            {"scope": {"type": "chat", "chat_id": int(chat_id)}},
+        )
+
+    ok_any = False
+    for scope in scopes:
+        payload: dict = {"commands": BOT_MENU_COMMANDS}
+        if scope is not None:
+            payload["scope"] = scope
+        data = _tg_api("setMyCommands", payload)
+        if data:
+            ok_any = True
+    if ok_any:
         print("[tg] меню команд обновлено (кнопка «Меню»)")
         return True
     print("[tg] не удалось setMyCommands")
@@ -1456,20 +1477,24 @@ def _settings_status_text() -> str:
 
 def _help_text() -> str:
     return (
-        "<b>Управление SMS/Breakout ботом</b>\n\n"
-        "Открой кнопку <b>Меню</b> слева внизу и выбери команду:\n"
-        "/status — статус\n"
-        "/pause — пауза сканов\n"
-        "/resume — возобновить\n"
-        "/mode_1h /mode_4h /mode_1d — ТФ поиска\n"
-        "/mode_4h1d — 4h + 1d\n"
-        "/mode_all — все ТФ\n"
-        "/pivots — Pivot Left / Right (по умолчанию 6 / 1)\n"
-        "  или /pivots 6 1\n"
-        "/help — эта справка\n\n"
-        "Любое изменение — только после <b>двойного подтверждения</b> "
-        "(кнопка «Подтвердить»).\n"
-        "CSV по 1h/4h/1d качаются всегда; меняется только ТФ поиска сигналов."
+        "<b>📡 SMS / Breakout — управление</b>\n\n"
+        "Открой <b>☰ Меню</b> слева внизу — слева подсказка, справа команда.\n\n"
+        "<b>Основные</b>\n"
+        "📊 /status — пауза, ТФ, пивоты, до скана\n"
+        "⏸ /pause — остановить сканы\n"
+        "▶️ /resume — снова сканировать\n"
+        "❓ /help — эта справка\n\n"
+        "<b>Таймфрейм поиска</b>\n"
+        "⏱ /mode_1h — 1h · снайпер = 4h+1d\n"
+        "⏱ /mode_4h — 4h · снайпер = 1d\n"
+        "⏱ /mode_1d — 1d · без старшего фильтра\n"
+        "⏱ /mode_4h1d — 4h + 1d\n"
+        "⏱ /mode_all — 1h + 4h + 1d\n\n"
+        "<b>Пивоты</b>\n"
+        "📐 /pivots — мастер Left → Right\n"
+        "   или сразу: <code>/pivots 6 1</code> (дефолт бота)\n\n"
+        "⚠️ Смена настроек — только после «✅ Подтвердить» (60 сек).\n"
+        "💾 CSV 1h/4h/1d качаются всегда; в меню меняется поиск и пивоты."
     )
 
 
