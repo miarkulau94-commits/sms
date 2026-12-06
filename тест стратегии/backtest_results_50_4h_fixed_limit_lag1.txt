@@ -1,0 +1,161 @@
+universe=cmc200 tag=50 suffix=fixed_limit_lag1 top_n=50 position=$200 entry_delay=1 limit_entry=True
+============================================================
+BACKTEST SMS + Breakout | TF=4h | FIXED SIZE
+Pivot L/R = 6/1 | position = $200 | fee RT = 0.05% | slip = 0.10% | max hold = 18 bars | top = 50
+Сигнал: 4h | старшие тренды (снайпер): 1d
+alert delay = 1 bars (Entry/SL/TP как в боте)
+вход: ЛИМИТ по Entry бота только ПОСЛЕ алерта
+============================================================
+
+--- Общая статистика ---
+Сделок:           128 (снайпер: 42)
+Прибыльных:       76
+Убыточных:        52
+В ноль:           0
+Winrate:          59.38%
+
+--- Финансы (фикс. размер) ---
+Размер позиции:   $200.00
+Общая прибыль:    $41.69
+Средняя сделка:   $0.33
+Profit Factor:    1.164
+Max Drawdown:     $64.48
+
+--- SMS ---
+Сделок: 123 | WR 59.35% | Net $44.17 | PF 1.184
+
+--- Breakout ---
+Сделок: 5 | WR 60.00% | Net $-2.49 | PF 0.825
+
+--- Сделки ---
+time                   tf  type      dir      snip  symbol                        pnl res     
+2026-11-06 16:00:00    4h  SMS       bearish  N     1000PEPE/USDT:USDT         3.9000 win     
+2026-11-07 04:00:00    4h  SMS       bullish  N     DOT/USDT:USDT             -1.6499 loss    
+2026-11-07 20:00:00    4h  SMS       bullish  N     CRO/USDT:USDT             -3.3474 loss    
+2026-11-08 08:00:00    4h  SMS       bearish  N     BNB/USDT:USDT              3.9000 win     
+2026-11-08 16:00:00    4h  SMS       bearish  Y     QNT/USDT:USDT              3.9000 win     
+2026-11-08 20:00:00    4h  SMS       bearish  Y     AVAX/USDT:USDT             3.9000 win     
+2026-11-09 00:00:00    4h  SMS       bullish  N     AAVE/USDT:USDT             3.9000 win     
+2026-11-09 00:00:00    4h  SMS       bullish  N     ARB/USDT:USDT              3.9000 win     
+2026-11-09 04:00:00    4h  SMS       bearish  N     HBAR/USDT:USDT            -1.6704 loss    
+2026-11-09 16:00:00    4h  SMS       bearish  N     ADA/USDT:USDT              3.9000 win     
+2026-11-09 16:00:00    4h  SMS       bearish  Y     LTC/USDT:USDT              3.9000 win     
+2026-11-09 16:00:00    4h  SMS       bearish  N     SUI/USDT:USDT              3.9000 win     
+2026-11-09 16:00:00    4h  SMS       bearish  Y     ICP/USDT:USDT              3.9000 win     
+2026-11-09 16:00:00    4h  SMS       bearish  Y     ETC/USDT:USDT              3.9000 win     
+2026-11-09 20:00:00    4h  SMS       bearish  Y     ENA/USDT:USDT              3.9000 win     
+2026-11-09 20:00:00    4h  SMS       bearish  Y     ONDO/USDT:USDT             3.9000 win     
+2026-11-09 20:00:00    4h  SMS       bearish  Y     JUP/USDT:USDT              3.9000 win     
+2026-11-10 16:00:00    4h  SMS       bearish  N     TRX/USDT:USDT              3.9000 win     
+2026-11-10 16:00:00    4h  SMS       bullish  N     LTC/USDT:USDT              3.9000 win     
+2026-11-10 16:00:00    4h  SMS       bullish  N     HBAR/USDT:USDT             3.9000 win     
+2026-11-10 16:00:00    4h  SMS       bullish  N     1000SHIB/USDT:USDT         3.9000 win     
+2026-11-10 16:00:00    4h  SMS       bullish  N     TAO/USDT:USDT              3.9000 win     
+2026-11-10 16:00:00    4h  SMS       bullish  N     ICP/USDT:USDT              3.9000 win     
+2026-11-10 20:00:00    4h  SMS       bullish  N     ENA/USDT:USDT              3.9000 win     
+2026-11-10 20:00:00    4h  SMS       bullish  N     ONDO/USDT:USDT             3.9000 win     
+2026-11-10 20:00:00    4h  SMS       bullish  N     ETC/USDT:USDT             -3.0853 loss    
+2026-11-11 16:00:00    4h  SMS       bearish  Y     PUMP/USDT:USDT             3.9000 win     
+2026-11-11 16:00:00    4h  SMS       bearish  Y     WLD/USDT:USDT              3.9000 win     
+2026-11-11 20:00:00    4h  SMS       bearish  Y     ETH/USDT:USDT              3.9000 win     
+2026-11-11 20:00:00    4h  SMS       bullish  Y     BTW/USDT:USDT              3.9000 win     
+2026-11-12 16:00:00    4h  SMS       bullish  N     XLM/USDT:USDT              3.9000 win     
+2026-11-12 16:00:00    4h  SMS       bullish  N     AVAX/USDT:USDT            -4.0260 loss    
+2026-11-13 16:00:00    4h  SMS       bearish  N     ZEC/USDT:USDT              3.9000 win     
+2026-11-13 16:00:00    4h  SMS       bearish  Y     NEAR/USDT:USDT             3.9000 win     
+2026-11-13 16:00:00    4h  SMS       bearish  Y     QNT/USDT:USDT              3.9000 win     
+2026-11-13 16:00:00    4h  SMS       bearish  Y     ENA/USDT:USDT              3.9000 win     
+2026-11-13 16:00:00    4h  SMS       bearish  Y     KAS/USDT:USDT              3.9000 win     
+2026-11-14 04:00:00    4h  SMS       bearish  N     NIGHT/USDT:USDT           -9.4242 loss    
+2026-11-15 00:00:00    4h  SMS       bullish  N     M/USDT:USDT                3.9000 win     
+2026-11-15 16:00:00    4h  SMS       bearish  N     JUP/USDT:USDT              3.9000 win     
+2026-11-15 20:00:00    4h  Breakout  bullish  N     VVV/USDT:USDT              3.9000 win     
+2026-11-16 12:00:00    4h  SMS       bullish  N     1000PEPE/USDT:USDT         3.9000 win     
+2026-11-16 16:00:00    4h  SMS       bullish  N     BTC/USDT:USDT             -2.2619 loss    
+2026-11-16 16:00:00    4h  SMS       bullish  N     ETH/USDT:USDT             -4.1513 loss    
+2026-11-16 16:00:00    4h  SMS       bullish  N     XRP/USDT:USDT              3.9000 win     
+2026-11-16 16:00:00    4h  SMS       bullish  N     SOL/USDT:USDT              3.9000 win     
+2026-11-16 16:00:00    4h  SMS       bullish  N     HYPE/USDT:USDT             3.9000 win     
+2026-11-16 16:00:00    4h  SMS       bullish  N     DOGE/USDT:USDT            -2.9151 loss    
+2026-11-16 16:00:00    4h  SMS       bullish  N     LINK/USDT:USDT            -3.0601 loss    
+2026-11-16 16:00:00    4h  SMS       bullish  N     BCH/USDT:USDT              3.9000 win     
+2026-11-16 16:00:00    4h  SMS       bullish  N     AVAX/USDT:USDT            -2.8879 loss    
+2026-11-16 16:00:00    4h  SMS       bullish  N     SUI/USDT:USDT              3.9000 win     
+2026-11-16 16:00:00    4h  SMS       bullish  N     UNI/USDT:USDT              3.9000 win     
+2026-11-16 16:00:00    4h  SMS       bullish  N     HBAR/USDT:USDT            -2.4052 loss    
+2026-11-16 16:00:00    4h  SMS       bullish  N     1000SHIB/USDT:USDT        -2.8836 loss    
+2026-11-16 16:00:00    4h  SMS       bullish  N     QNT/USDT:USDT             -4.2361 loss    
+2026-11-16 16:00:00    4h  SMS       bullish  N     OKB/USDT:USDT              3.9000 win     
+2026-11-16 16:00:00    4h  SMS       bullish  N     ENA/USDT:USDT             -4.0625 loss    
+2026-11-16 16:00:00    4h  SMS       bullish  N     ONDO/USDT:USDT            -4.0397 loss    
+2026-11-16 16:00:00    4h  SMS       bullish  N     PUMP/USDT:USDT             3.9000 win     
+2026-11-16 16:00:00    4h  SMS       bullish  N     ETC/USDT:USDT             -2.5770 loss    
+2026-11-17 00:00:00    4h  SMS       bearish  N     HYPE/USDT:USDT             3.9000 win     
+2026-11-17 12:00:00    4h  SMS       bearish  N     BTW/USDT:USDT            -62.4400 loss    
+2026-11-17 16:00:00    4h  SMS       bullish  N     NEAR/USDT:USDT             3.9000 win     
+2026-11-17 16:00:00    4h  SMS       bearish  Y     MNT/USDT:USDT              3.9000 win     
+2026-11-17 16:00:00    4h  SMS       bullish  N     WLD/USDT:USDT              3.9000 win     
+2026-11-17 20:00:00    4h  SMS       bullish  N     ICP/USDT:USDT              3.9000 win     
+2026-11-18 20:00:00    4h  SMS       bullish  N     AAVE/USDT:USDT             3.9000 win     
+2026-11-18 20:00:00    4h  Breakout  bearish  N     JUP/USDT:USDT            -10.9156 loss    
+2026-11-19 00:00:00    4h  SMS       bullish  N     DOGE/USDT:USDT            -4.1353 loss    
+2026-11-19 16:00:00    4h  SMS       bearish  Y     XRP/USDT:USDT              3.9000 win     
+2026-11-19 16:00:00    4h  SMS       bearish  Y     SOL/USDT:USDT              3.9000 win     
+2026-11-19 16:00:00    4h  SMS       bearish  Y     LINK/USDT:USDT             3.9000 win     
+2026-11-19 16:00:00    4h  SMS       bearish  N     ADA/USDT:USDT              3.9000 win     
+2026-11-19 16:00:00    4h  SMS       bullish  N     NIGHT/USDT:USDT            3.9000 win     
+2026-11-20 00:00:00    4h  Breakout  bearish  N     HYPE/USDT:USDT             3.9000 win     
+2026-11-20 04:00:00    4h  SMS       bullish  Y     TRX/USDT:USDT             -0.9711 loss    
+2026-11-20 20:00:00    4h  SMS       bullish  N     MNT/USDT:USDT             -2.2115 loss    
+2026-11-22 16:00:00    4h  SMS       bearish  Y     MNT/USDT:USDT             -5.1700 loss    
+2026-11-22 16:00:00    4h  SMS       bearish  Y     ETC/USDT:USDT             -2.7267 loss    
+2026-11-22 20:00:00    4h  SMS       bearish  Y     KAS/USDT:USDT             -3.7158 loss    
+2026-11-23 04:00:00    4h  SMS       bullish  N     XLM/USDT:USDT              3.9000 win     
+2026-11-23 16:00:00    4h  SMS       bearish  Y     BTW/USDT:USDT              3.9000 win     
+2026-11-23 16:00:00    4h  SMS       bearish  Y     AAVE/USDT:USDT             3.9000 win     
+2026-11-23 16:00:00    4h  SMS       bullish  N     ARB/USDT:USDT             -9.4508 loss    
+2026-11-24 04:00:00    4h  SMS       bullish  N     BTC/USDT:USDT             -3.4226 loss    
+2026-11-24 04:00:00    4h  SMS       bullish  N     ETH/USDT:USDT             -3.5713 loss    
+2026-11-24 04:00:00    4h  SMS       bullish  N     BNB/USDT:USDT             -3.2847 loss    
+2026-11-24 04:00:00    4h  SMS       bullish  N     ZEC/USDT:USDT             -4.8691 loss    
+2026-11-24 04:00:00    4h  SMS       bullish  N     TAO/USDT:USDT             -4.9250 loss    
+2026-11-24 04:00:00    4h  SMS       bullish  N     ASTER/USDT:USDT           -1.7370 loss    
+2026-11-25 16:00:00    4h  SMS       bullish  N     HYPE/USDT:USDT             3.9000 win     
+2026-11-25 20:00:00    4h  SMS       bearish  Y     ETH/USDT:USDT             -2.2259 loss    
+2026-11-25 20:00:00    4h  SMS       bearish  Y     SOL/USDT:USDT             -2.5410 loss    
+2026-11-25 20:00:00    4h  SMS       bearish  Y     1000SHIB/USDT:USDT        -2.2421 loss    
+2026-11-25 20:00:00    4h  SMS       bearish  Y     TAO/USDT:USDT             -3.8736 loss    
+2026-11-25 20:00:00    4h  SMS       bearish  Y     KAS/USDT:USDT             -2.4529 loss    
+2026-11-26 00:00:00    4h  SMS       bearish  Y     ICP/USDT:USDT              3.9000 win     
+2026-11-26 04:00:00    4h  SMS       bearish  Y     NEAR/USDT:USDT             3.9000 win     
+2026-11-26 04:00:00    4h  Breakout  bullish  Y     JST/USDT:USDT             -3.2726 loss    
+2026-11-27 04:00:00    4h  SMS       bullish  N     CC/USDT:USDT              -5.9415 loss    
+2026-11-27 16:00:00    4h  SMS       bullish  N     BTC/USDT:USDT             -4.8950 loss    
+2026-11-27 16:00:00    4h  SMS       bullish  N     ETH/USDT:USDT             -5.0525 loss    
+2026-11-27 16:00:00    4h  SMS       bullish  N     XRP/USDT:USDT             -4.9234 loss    
+2026-11-27 16:00:00    4h  SMS       bullish  N     XLM/USDT:USDT             -5.5029 loss    
+2026-11-27 16:00:00    4h  SMS       bullish  N     NEAR/USDT:USDT             3.9000 win     
+2026-11-27 16:00:00    4h  SMS       bullish  N     1000SHIB/USDT:USDT        -4.1191 loss    
+2026-11-27 16:00:00    4h  SMS       bullish  N     SKY/USDT:USDT              3.9000 win     
+2026-11-27 16:00:00    4h  SMS       bullish  N     DOT/USDT:USDT             -4.5563 loss    
+2026-11-27 16:00:00    4h  SMS       bullish  N     PIEVERSE/USDT:USDT         3.9000 win     
+2026-11-27 16:00:00    4h  SMS       bullish  N     PUMP/USDT:USDT             3.9000 win     
+2026-11-27 16:00:00    4h  SMS       bearish  N     JUP/USDT:USDT              3.9000 win     
+2026-11-28 08:00:00    4h  SMS       bullish  N     LINK/USDT:USDT            -2.5663 loss    
+2026-11-29 00:00:00    4h  SMS       bullish  N     1000PEPE/USDT:USDT        -3.6244 loss    
+2026-11-29 00:00:00    4h  SMS       bullish  N     ALGO/USDT:USDT            -3.0949 loss    
+2026-11-29 20:00:00    4h  SMS       bearish  Y     BTC/USDT:USDT              3.9000 win     
+2026-11-29 20:00:00    4h  SMS       bearish  N     HYPE/USDT:USDT            -3.4295 loss    
+2026-11-29 20:00:00    4h  SMS       bearish  Y     DOGE/USDT:USDT            -2.6066 loss    
+2026-11-29 20:00:00    4h  SMS       bearish  Y     ALGO/USDT:USDT             3.9000 win     
+2026-11-29 20:00:00    4h  SMS       bearish  Y     ICP/USDT:USDT             -2.0479 loss    
+2026-11-29 20:00:00    4h  SMS       bearish  Y     DOT/USDT:USDT              3.9000 win     
+2026-11-29 20:00:00    4h  SMS       bearish  Y     WLD/USDT:USDT              3.9000 win     
+2026-11-29 20:00:00    4h  SMS       bearish  Y     KAS/USDT:USDT              3.9000 win     
+2026-11-30 16:00:00    4h  SMS       bullish  Y     NIGHT/USDT:USDT            3.9000 win     
+2026-11-30 16:00:00    4h  SMS       bullish  N     JUP/USDT:USDT              3.9000 win     
+2026-12-01 00:00:00    4h  SMS       bullish  N     ETH/USDT:USDT              3.9000 win     
+2026-12-01 04:00:00    4h  SMS       bullish  N     M/USDT:USDT               -3.5152 loss    
+2026-12-01 04:00:00    4h  Breakout  bullish  N     ICP/USDT:USDT              3.9000 win     
+
+============================================================
