@@ -9,7 +9,16 @@ python "тест стратегии/backtest.py"              # 1h (по умо�
 python "тест стратегии/backtest.py" --tf 4h
 python "тест стратегии/backtest.py" --tf 1d
 python "тест стратегии/backtest.py" --tf 4h --top 50
+
+# топ CMC → BingX, фикс. позиция $200 + fee/slip → *_fixed.txt
+python "тест стратегии/backtest.py" --universe cmc200 --tag 200 --file-suffix fixed --top 200 --tf 1d
+python "тест стратегии/backtest.py" --universe cmc200 --tag 200 --file-suffix fixed --top 200 --tf 4h
+python "тест стратегии/backtest.py" --universe cmc200 --tag 200 --file-suffix fixed --top 200 --tf 1h
 ```
+
+`--progress-every 20` (по умолчанию) пишет прогресс каждые N монет.
+
+**Сайзинг:** фикс. `POSITION_SIZE_USD=200` (не % от депозита). PnL = % движения цены × $200 − fee 0.05% RT; вход со slip 0.1%. В отчёте: общая прибыль $, средняя сделка, WR, PF, Max DD $.
 
 ## Логика ТФ (как у бота)
 
@@ -19,7 +28,7 @@ python "тест стратегии/backtest.py" --tf 4h --top 50
 | `4h` | `*_4h.csv` | только **1d** | 18 свечей (~72ч) |
 | `1d` | `*_1d.csv` | без старшего фильтра | 10 свечей (~10д) |
 
-Риск на сделку: **2%** депозита. Пивоты: **6 / 1**.
+Размер позиции: **$200** фикс. Пивоты: **6 / 1**. Fee RT **0.05%**, slip входа **0.1%**.
 
 В сделку идут **все** SMS/Breakout (обычные + снайпер); в CSV есть колонка `is_sniper`.
 
@@ -30,8 +39,11 @@ python "тест стратегии/backtest.py" --tf 4h --top 50
 | 1h | `backtest_results.txt`, `backtest_trades.csv` |
 | 4h | `backtest_results_4h.txt`, `backtest_trades_4h.csv` |
 | 1d | `backtest_results_1d.txt`, `backtest_trades_1d.csv` |
+| CMC200 fixed | `backtest_results_200_{tf}_fixed.txt`, `backtest_trades_200_{tf}_fixed.csv` |
 
-В конце в консоль — короткая сводка: Winrate, Net PnL, Profit Factor, Max Drawdown.
+Universe `cmc200`: снимок топ CMC (`cmc_universe.py`) → пары BingX (алиасы 1000PEPE и т.п.), стейблы/фонды пропускаются; до `--top` добираем по среднему volume CSV.
+
+В конце в консоль — сводка: сделки, Winrate, PF, Max DD $, общая прибыль, средняя сделка.
 
 ## Юнит-тесты
 

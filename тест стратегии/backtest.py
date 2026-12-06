@@ -5,6 +5,7 @@
   python "тест стратегии/backtest.py"
   python "тест стратегии/backtest.py" --tf 4h --top 50
   python "тест стратегии/backtest.py" --tf 1d
+  python "тест стратегии/backtest.py" --universe cmc200 --tag 200 --file-suffix fixed --tf 1d --top 200
 
 Сигнал — на выбранном ТФ.
 Снайпер (как бот):
@@ -26,14 +27,20 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+_STRATEGY_DIR = Path(__file__).resolve().parent
+if str(_STRATEGY_DIR) not in sys.path:
+    sys.path.insert(0, str(_STRATEGY_DIR))
 
 import bingx_scanner as bs  # noqa: E402
+from cmc_universe import cmc_bases_for_bingx, resolve_bingx_base  # noqa: E402
 
 DATA_DIR = ROOT / "data"
 OUT_DIR = Path(__file__).resolve().parent
 
-INITIAL_DEPOSIT = 100.0
-RISK_PCT = 0.02
+INITIAL_DEPOSIT = 0.0  # кумулятивный PnL стартует с нуля (фикс. размер позиции)
+POSITION_SIZE_USD = 200.0
+FEE_RATE_ROUNDTRIP = 0.0005  # 0.05% туда-обратно от размера позиции
+SLIPPAGE_PCT = 0.001  # 0.1% сдвиг входа против позиции
 TOP_N = 50
 PIVOT_LEFT = bs.DEFAULT_PIVOT_LEFT
 PIVOT_RIGHT = bs.DEFAULT_PIVOT_RIGHT
@@ -96,20 +103,33 @@ class BacktestStats:
     top_n: int = TOP_N
     timeframe: str = DEFAULT_TF
     max_hold_bars: int = 24
+    tag: str | None = None
+    universe: str = "seed"
+    file_suffix: str | None = None
+    position_size: float = POSITION_SIZE_USD
 
 
-def results_paths(tf: str) -> tuple[Path, Path]:
-    if tf == "1h":
+def results_paths(
+    tf: str, tag: str | None = None, file_suffix: str | None = None
+) -> tuple[Path, Path]:
+    extra = f"_{file_suffix}" if file_suffix else ""
+    if tag:
+        return (
+            OUT_DIR / f"backtest_results_{tag}_{tf}{extra}.txt",
+            OUT_DIR / f"backtest_trades_{tag}_{tf}{extra}.csv",
+        )
+    if tf == "1h" and not file_suffix:
         # совместимость со старым именем + явный alias
         return OUT_DIR / "backtest_results.txt", OUT_DIR / "backtest_trades.csv"
     return (
-        OUT_DIR / f"backtest_results_{tf}.txt",
-        OUT_DIR / f"backtest_trades_{tf}.csv",
+        OUT_DIR / f"backtest_results_{tf}{extra}.txt",
+        OUT_DIR / f"backtest_trades_{tf}{extra}.csv",
     )
 
 
 def csv_path_for(symbol: str, tf: str) -> Path:
-    return DATA_DIR / f"{bs._symbol_to_filename(symbol, tf)}.csv"
+    # _symbol_to_filename уже возвращает имя с .csv
+    return DATA_DIR / bs._symbol_to_filename(symbol, tf)
 
 
 def load_ohlcv_csv(path: Path, min_bars: int, max_hold: int) -> pd.DataFrame | None:
@@ -150,13 +170,43 @@ def list_tf_files(tf: str) -> list[Path]:
     return sorted(DATA_DIR.glob(f"*_{tf}.csv"))
 
 
-def select_top_symbols(tf: str, n: int = TOP_N) -> list[tuple[str, Path]]:
-    files = list_tf_files(tf)
+def _index_tf_files(tf: str) -> dict[str, Path]:
     by_base: dict[str, Path] = {}
-    for p in files:
+    for p in list_tf_files(tf):
         sym = symbol_from_tf_path(p, tf)
         by_base[base_from_symbol(sym).upper()] = p
+    return by_base
 
+
+def _pad_by_volume(
+    by_base: dict[str, Path],
+    chosen: list[tuple[str, Path]],
+    seen: set[str],
+    n: int,
+    tf: str,
+) -> list[tuple[str, Path]]:
+    if len(chosen) >= n:
+        return chosen
+    scored: list[tuple[float, str, Path]] = []
+    for base, path in by_base.items():
+        if base in seen:
+            continue
+        try:
+            vol = float(pd.read_csv(path, usecols=["volume"])["volume"].mean())
+        except Exception:
+            continue
+        sym = symbol_from_tf_path(path, tf)
+        scored.append((vol, sym, path))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    for _vol, sym, path in scored:
+        chosen.append((sym, path))
+        if len(chosen) >= n:
+            break
+    return chosen
+
+
+def select_top_symbols(tf: str, n: int = TOP_N) -> list[tuple[str, Path]]:
+    by_base = _index_tf_files(tf)
     chosen: list[tuple[str, Path]] = []
     seen: set[str] = set()
     for tick in SEED_TICKERS:
@@ -168,31 +218,50 @@ def select_top_symbols(tf: str, n: int = TOP_N) -> list[tuple[str, Path]]:
         seen.add(tick.upper())
         if len(chosen) >= n:
             return chosen
+    return _pad_by_volume(by_base, chosen, seen, n, tf)
 
-    scored: list[tuple[float, str, Path]] = []
-    for p in files:
-        sym = symbol_from_tf_path(p, tf)
-        base = base_from_symbol(sym).upper()
-        if base in seen:
+
+def select_cmc_symbols(tf: str, n: int = 200) -> list[tuple[str, Path]]:
+    """Топ CMC → пары BingX; недостающее до n добиваем по среднему volume CSV."""
+    by_base = _index_tf_files(tf)
+    available = set(by_base.keys())
+    chosen: list[tuple[str, Path]] = []
+    seen: set[str] = set()
+    cmc_hit = 0
+    for tick in cmc_bases_for_bingx():
+        base = resolve_bingx_base(tick, available)
+        if base is None or base in seen:
             continue
-        try:
-            vol = float(pd.read_csv(p, usecols=["volume"])["volume"].mean())
-        except Exception:
-            continue
-        scored.append((vol, sym, p))
-    scored.sort(key=lambda x: x[0], reverse=True)
-    for _vol, sym, path in scored:
+        path = by_base[base]
+        sym = symbol_from_tf_path(path, tf)
         chosen.append((sym, path))
+        seen.add(base)
+        cmc_hit += 1
         if len(chosen) >= n:
             break
+    before_pad = len(chosen)
+    chosen = _pad_by_volume(by_base, chosen, seen, n, tf)
+    print(
+        f"[universe cmc200] CMC↔BingX={cmc_hit}, "
+        f"после pad={len(chosen)} (pad +{len(chosen) - before_pad}), target={n}"
+    )
     return chosen
 
 
-def position_qty(deposit: float, entry: float, stop: float, risk_pct: float = RISK_PCT) -> float:
-    dist = abs(float(entry) - float(stop))
-    if dist <= 0 or deposit <= 0:
+def select_symbols(tf: str, n: int, universe: str = "seed") -> list[tuple[str, Path]]:
+    if universe == "cmc200":
+        return select_cmc_symbols(tf, n)
+    return select_top_symbols(tf, n)
+
+
+def apply_entry_slippage(direction: str, entry: float, slippage_pct: float = SLIPPAGE_PCT) -> float:
+    """Сдвиг цены входа против позиции (long дороже, short дешевле)."""
+    e = float(entry)
+    if e <= 0:
         return 0.0
-    return (deposit * risk_pct) / dist
+    if direction == "bullish":
+        return e * (1.0 + slippage_pct)
+    return e * (1.0 - slippage_pct)
 
 
 def simulate_exit(
@@ -235,12 +304,33 @@ def simulate_exit(
     return float(row["close"]), row["timestamp"], "timeout", last_i
 
 
-def pnl_for_trade(direction: str, entry: float, exit_price: float, qty: float) -> float:
-    if qty <= 0:
+def pnl_for_trade(
+    direction: str,
+    entry: float,
+    exit_price: float,
+    position_size: float = POSITION_SIZE_USD,
+    fee_rate: float = FEE_RATE_ROUNDTRIP,
+) -> float:
+    """PnL при фикс. нотионале: % движения цены × size − round-trip fee."""
+    e = float(entry)
+    x = float(exit_price)
+    size = float(position_size)
+    if e <= 0 or size <= 0:
         return 0.0
     if direction == "bullish":
-        return qty * (exit_price - entry)
-    return qty * (entry - exit_price)
+        gross = (x - e) / e * size
+    else:
+        gross = (e - x) / e * size
+    fee = size * fee_rate
+    return gross - fee
+
+
+def position_qty(entry: float, position_size: float = POSITION_SIZE_USD) -> float:
+    """Кол-во монет при фикс. нотионале (для CSV)."""
+    e = float(entry)
+    if e <= 0 or position_size <= 0:
+        return 0.0
+    return position_size / e
 
 
 def _signal_bar_index(df: pd.DataFrame, ts, tol: pd.Timedelta) -> int | None:
@@ -333,11 +423,12 @@ def run_symbol_backtest(
     tol: pd.Timedelta,
     left: int = PIVOT_LEFT,
     right: int = PIVOT_RIGHT,
+    position_size: float = POSITION_SIZE_USD,
 ) -> tuple[list[Trade], float]:
     signals = collect_signals(df_signal, symbol, left=left, right=right, min_bars=min_bars)
     trades: list[Trade] = []
     busy_until = -1
-    equity = deposit
+    cum_pnl = deposit  # кумулятивная прибыль в $
     dfs_all = dict(dfs_htf)
     dfs_all[signal_tf] = df_signal
 
@@ -348,11 +439,12 @@ def run_symbol_backtest(
         if idx <= busy_until:
             continue
 
-        entry = float(sig["entry"])
+        raw_entry = float(sig["entry"])
         stop = float(sig["stop"])
         tp = float(sig["tp"])
         direction = str(sig["direction"])
-        qty = position_qty(equity, entry, stop)
+        entry = apply_entry_slippage(direction, raw_entry)
+        qty = position_qty(entry, position_size)
         if qty <= 0:
             continue
 
@@ -360,8 +452,8 @@ def run_symbol_backtest(
         exit_price, exit_time, result, exit_idx = simulate_exit(
             df_signal, idx, direction, entry, stop, tp, max_hold
         )
-        pnl = pnl_for_trade(direction, entry, exit_price, qty)
-        equity += pnl
+        pnl = pnl_for_trade(direction, entry, exit_price, position_size)
+        cum_pnl += pnl
         busy_until = exit_idx
         trades.append(
             Trade(
@@ -377,15 +469,28 @@ def run_symbol_backtest(
                 qty=qty,
                 pnl=pnl,
                 result=result,
-                deposit_after=equity,
+                deposit_after=cum_pnl,
                 is_sniper=is_sniper,
                 timeframe=signal_tf,
             )
         )
-    return trades, equity
+    return trades, cum_pnl
+
+
+def max_drawdown_usd(equity_curve: list[float]) -> float:
+    """Макс. просадка кумулятивного PnL в долларах (peak → trough)."""
+    if not equity_curve:
+        return 0.0
+    peak = equity_curve[0]
+    max_dd = 0.0
+    for x in equity_curve:
+        peak = max(peak, x)
+        max_dd = max(max_dd, peak - x)
+    return max_dd
 
 
 def max_drawdown_pct(equity_curve: list[float]) -> float:
+    """Оставлено для совместимости тестов: DD в % от пика (если peak>0)."""
     if not equity_curve:
         return 0.0
     peak = equity_curve[0]
@@ -409,6 +514,8 @@ def summarize(trades: list[Trade], initial: float, final: float) -> dict:
         else (float("inf") if gross_profit > 0 else 0.0)
     )
     winrate = (len(wins) / len(trades) * 100.0) if trades else 0.0
+    net_pnl = final - initial
+    avg_pnl = (net_pnl / len(trades)) if trades else 0.0
     curve = [initial] + [t.deposit_after for t in trades]
     snipers = [t for t in trades if t.is_sniper]
     return {
@@ -419,10 +526,12 @@ def summarize(trades: list[Trade], initial: float, final: float) -> dict:
         "winrate": winrate,
         "initial": initial,
         "final": final,
-        "net_pnl": final - initial,
+        "net_pnl": net_pnl,
+        "avg_pnl": avg_pnl,
         "gross_profit": gross_profit,
         "gross_loss": gross_loss,
         "profit_factor": pf,
+        "max_drawdown_usd": max_drawdown_usd(curve),
         "max_drawdown_pct": max_drawdown_pct(curve),
         "snipers": len(snipers),
     }
@@ -467,12 +576,16 @@ def format_report(
     top_n: int,
     timeframe: str,
     max_hold: int,
+    position_size: float = POSITION_SIZE_USD,
 ) -> str:
     higher = ", ".join(TF_CONFIG[timeframe]["higher"]) or "—"
+    fee_pct = FEE_RATE_ROUNDTRIP * 100.0
+    slip_pct = SLIPPAGE_PCT * 100.0
     lines = [
         "=" * 60,
-        f"BACKTEST SMS + Breakout | TF={timeframe}",
-        f"Pivot L/R = {PIVOT_LEFT}/{PIVOT_RIGHT} | risk = {RISK_PCT*100:.0f}% | "
+        f"BACKTEST SMS + Breakout | TF={timeframe} | FIXED SIZE",
+        f"Pivot L/R = {PIVOT_LEFT}/{PIVOT_RIGHT} | position = ${position_size:.0f} | "
+        f"fee RT = {fee_pct:.2f}% | slip = {slip_pct:.2f}% | "
         f"max hold = {max_hold} bars | top = {top_n}",
         f"Сигнал: {timeframe} | старшие тренды (снайпер): {higher}",
         "=" * 60,
@@ -484,12 +597,12 @@ def format_report(
         f"В ноль:           {stats['flat']}",
         f"Winrate:          {stats['winrate']:.2f}%",
         "",
-        "--- Финансы ---",
-        f"Старт:            ${stats['initial']:.2f}",
-        f"Финиш:            ${stats['final']:.2f}",
-        f"Net PnL:          ${stats['net_pnl']:.2f}",
+        "--- Финансы (фикс. размер) ---",
+        f"Размер позиции:   ${position_size:.2f}",
+        f"Общая прибыль:    ${stats['net_pnl']:.2f}",
+        f"Средняя сделка:   ${stats['avg_pnl']:.2f}",
         f"Profit Factor:    {stats['profit_factor']:.3f}",
-        f"Max Drawdown:     {stats['max_drawdown_pct']:.2f}%",
+        f"Max Drawdown:     ${stats['max_drawdown_usd']:.2f}",
         "",
         "--- SMS ---",
         f"Сделок: {by_sms['total']} | WR {by_sms['winrate']:.2f}% | "
@@ -517,19 +630,24 @@ def format_report(
 
 def print_short_summary(stats: dict, timeframe: str) -> None:
     print()
-    print(f"=== Сводка TF={timeframe} ===")
-    print(f"Winrate:       {stats['winrate']:.2f}%")
-    print(f"Net PnL:       ${stats['net_pnl']:.2f}")
-    print(f"Profit Factor: {stats['profit_factor']:.3f}")
-    print(f"Max Drawdown:  {stats['max_drawdown_pct']:.2f}%")
-    print(f"Сделок:        {stats['total']} (снайпер {stats['snipers']})")
-    print(f"Финиш депозит: ${stats['final']:.2f}")
+    print(f"=== Сводка TF={timeframe} (fixed ${POSITION_SIZE_USD:.0f}) ===")
+    print(f"Сделок:         {stats['total']} (снайпер {stats['snipers']})")
+    print(f"Winrate:        {stats['winrate']:.2f}%")
+    print(f"Profit Factor:  {stats['profit_factor']:.3f}")
+    print(f"Max Drawdown:   ${stats['max_drawdown_usd']:.2f}")
+    print(f"Общая прибыль:  ${stats['net_pnl']:.2f}")
+    print(f"Средняя сделка: ${stats['avg_pnl']:.2f}")
 
 
 def run_backtest(
     timeframe: str = DEFAULT_TF,
     top_n: int = TOP_N,
     initial: float = INITIAL_DEPOSIT,
+    universe: str = "seed",
+    tag: str | None = None,
+    progress_every: int = 20,
+    file_suffix: str | None = None,
+    position_size: float = POSITION_SIZE_USD,
 ) -> BacktestStats:
     if timeframe not in TF_CONFIG:
         raise ValueError(f"tf must be one of {list(TF_CONFIG)}")
@@ -539,17 +657,26 @@ def run_backtest(
     tol = cfg["tol"]
     higher = tuple(cfg["higher"])
 
-    pairs = select_top_symbols(timeframe, top_n)
+    pairs = select_symbols(timeframe, top_n, universe=universe)
     if not pairs:
         print(f"[ошибка] нет CSV *_{timeframe}.csv в {DATA_DIR}")
-        return BacktestStats(timeframe=timeframe, max_hold_bars=max_hold)
+        return BacktestStats(
+            timeframe=timeframe,
+            max_hold_bars=max_hold,
+            tag=tag,
+            universe=universe,
+            file_suffix=file_suffix,
+            position_size=position_size,
+        )
 
     print(
-        f"[backtest] TF={timeframe} монет={len(pairs)} "
-        f"max_hold={max_hold} higher={higher or '—'} data={DATA_DIR}"
+        f"[backtest] TF={timeframe} universe={universe} tag={tag or '—'} "
+        f"suffix={file_suffix or '—'} size=${position_size:.0f} "
+        f"монет={len(pairs)} max_hold={max_hold} higher={higher or '—'} data={DATA_DIR}"
     )
     all_trades: list[Trade] = []
-    equity = initial
+    cum_pnl = initial
+    done = 0
 
     for i, (symbol, path) in enumerate(pairs, 1):
         df_sig = load_ohlcv_csv(path, min_bars=min_bars, max_hold=max_hold)
@@ -565,27 +692,41 @@ def run_backtest(
                 load_ohlcv_csv(hpath, min_bars=20, max_hold=1) if hpath.exists() else None
             )
 
-        print(f"[{i}/{len(pairs)}] {symbol} bars={len(df_sig)} equity=${equity:.2f}")
-        trades, equity = run_symbol_backtest(
+        trades, cum_pnl = run_symbol_backtest(
             df_sig,
             symbol,
-            equity,
+            cum_pnl,
             signal_tf=timeframe,
             dfs_htf=dfs_htf,
             max_hold=max_hold,
             min_bars=min_bars,
             tol=tol,
+            position_size=position_size,
         )
         all_trades.extend(trades)
-        print(f"         +{len(trades)} сделок → equity=${equity:.2f}")
+        done += 1
+        if progress_every > 0 and (done % progress_every == 0 or i == len(pairs)):
+            print(
+                f"[progress] {done}/{len(pairs)} монет | last={symbol} "
+                f"+{len(trades)} | PnL=${cum_pnl:.2f} | trades_total={len(all_trades)}"
+            )
+        else:
+            print(
+                f"[{i}/{len(pairs)}] {symbol} bars={len(df_sig)} "
+                f"+{len(trades)} → PnL=${cum_pnl:.2f}"
+            )
 
     return BacktestStats(
         trades=all_trades,
         initial_deposit=initial,
-        final_deposit=equity if pairs else initial,
+        final_deposit=cum_pnl if pairs else initial,
         top_n=top_n,
         timeframe=timeframe,
         max_hold_bars=max_hold,
+        tag=tag,
+        universe=universe,
+        file_suffix=file_suffix,
+        position_size=position_size,
     )
 
 
@@ -603,8 +744,18 @@ def save_results(stats_obj: BacktestStats) -> dict:
         top_n=stats_obj.top_n,
         timeframe=stats_obj.timeframe,
         max_hold=stats_obj.max_hold_bars,
+        position_size=stats_obj.position_size,
     )
-    txt_path, csv_path = results_paths(stats_obj.timeframe)
+    if stats_obj.tag or stats_obj.universe != "seed":
+        header = (
+            f"universe={stats_obj.universe} tag={stats_obj.tag or '—'} "
+            f"suffix={stats_obj.file_suffix or '—'} top_n={stats_obj.top_n} "
+            f"position=${stats_obj.position_size:.0f}\n"
+        )
+        report = header + report
+    txt_path, csv_path = results_paths(
+        stats_obj.timeframe, tag=stats_obj.tag, file_suffix=stats_obj.file_suffix
+    )
     txt_path.write_text(report, encoding="utf-8")
     print(report)
     print_short_summary(overall, stats_obj.timeframe)
@@ -627,7 +778,7 @@ def save_results(stats_obj: BacktestStats) -> dict:
                 "qty": t.qty,
                 "pnl": t.pnl,
                 "result": t.result,
-                "deposit_after": t.deposit_after,
+                "cum_pnl": t.deposit_after,
             }
             for t in trades
         ]
@@ -645,9 +796,48 @@ if __name__ == "__main__":
         help="таймфрейм поиска сигналов (default: 1h)",
     )
     parser.add_argument("--top", type=int, default=TOP_N, help="сколько монет")
-    parser.add_argument("--deposit", type=float, default=INITIAL_DEPOSIT)
+    parser.add_argument(
+        "--position-size",
+        type=float,
+        default=POSITION_SIZE_USD,
+        help="фикс. размер позиции в USD (default: 200)",
+    )
+    parser.add_argument(
+        "--universe",
+        choices=("seed", "cmc200"),
+        default="seed",
+        help="seed = SEED+volume; cmc200 = топ CMC → BingX (+pad volume)",
+    )
+    parser.add_argument(
+        "--tag",
+        default=None,
+        help="тег в имени: backtest_results_{tag}_{tf}[_suffix].txt",
+    )
+    parser.add_argument(
+        "--file-suffix",
+        default=None,
+        help="хвост имени файла, напр. fixed → ..._{tf}_fixed.txt",
+    )
+    parser.add_argument(
+        "--progress-every",
+        type=int,
+        default=20,
+        help="лог прогресса каждые N успешно обработанных монет",
+    )
     args = parser.parse_args()
 
-    print(f"=== Backtest SMS + Breakout | TF={args.tf} ===")
-    result = run_backtest(timeframe=args.tf, top_n=args.top, initial=args.deposit)
+    print(
+        f"=== Backtest SMS + Breakout | TF={args.tf} universe={args.universe} "
+        f"size=${args.position_size:.0f} ==="
+    )
+    result = run_backtest(
+        timeframe=args.tf,
+        top_n=args.top,
+        initial=0.0,
+        universe=args.universe,
+        tag=args.tag,
+        progress_every=args.progress_every,
+        file_suffix=args.file_suffix,
+        position_size=args.position_size,
+    )
     save_results(result)

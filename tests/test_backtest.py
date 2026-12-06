@@ -30,20 +30,29 @@ def bt():
     return _load_bt()
 
 
-def test_position_qty_risk_2pct(bt):
-    # deposit 100, risk 2% = 2; stop 1$ away → qty = 2
-    qty = bt.position_qty(100.0, entry=50.0, stop=49.0, risk_pct=0.02)
-    assert abs(qty - 2.0) < 1e-9
+def test_position_qty_fixed_size(bt):
+    # $200 / $50 = 4 монеты
+    qty = bt.position_qty(entry=50.0, position_size=200.0)
+    assert abs(qty - 4.0) < 1e-9
 
 
-def test_position_qty_zero_distance(bt):
-    assert bt.position_qty(100.0, 10.0, 10.0) == 0.0
+def test_position_qty_zero_entry(bt):
+    assert bt.position_qty(0.0, 200.0) == 0.0
 
 
-def test_pnl_long_short(bt):
-    assert abs(bt.pnl_for_trade("bullish", 100.0, 110.0, 1.0) - 10.0) < 1e-9
-    assert abs(bt.pnl_for_trade("bearish", 100.0, 90.0, 1.0) - 10.0) < 1e-9
-    assert abs(bt.pnl_for_trade("bearish", 100.0, 110.0, 1.0) - (-10.0)) < 1e-9
+def test_apply_entry_slippage(bt):
+    assert abs(bt.apply_entry_slippage("bullish", 100.0, 0.001) - 100.1) < 1e-9
+    assert abs(bt.apply_entry_slippage("bearish", 100.0, 0.001) - 99.9) < 1e-9
+
+
+def test_pnl_long_short_fixed(bt):
+    # long +10% на $200, fee 0.05% RT → 20 - 0.1 = 19.9
+    long_pnl = bt.pnl_for_trade("bullish", 100.0, 110.0, 200.0, fee_rate=0.0005)
+    assert abs(long_pnl - 19.9) < 1e-9
+    short_pnl = bt.pnl_for_trade("bearish", 100.0, 90.0, 200.0, fee_rate=0.0005)
+    assert abs(short_pnl - 19.9) < 1e-9
+    short_loss = bt.pnl_for_trade("bearish", 100.0, 110.0, 200.0, fee_rate=0.0005)
+    assert abs(short_loss - (-20.1)) < 1e-9
 
 
 def test_simulate_exit_hit_tp_long(bt):
@@ -94,19 +103,32 @@ def test_summarize_empty(bt):
 
 def test_summarize_winrate_and_pf(bt):
     trades = [
-        bt.Trade("A", "SMS", "bullish", 0, 0, 1, 0.9, 1.1, 1.1, 1, 10.0, "win", 110),
-        bt.Trade("B", "SMS", "bullish", 0, 0, 1, 0.9, 1.1, 0.9, 1, -5.0, "loss", 105),
+        bt.Trade("A", "SMS", "bullish", 0, 0, 1, 0.9, 1.1, 1.1, 1, 10.0, "win", 10),
+        bt.Trade("B", "SMS", "bullish", 0, 0, 1, 0.9, 1.1, 0.9, 1, -5.0, "loss", 5),
     ]
-    s = bt.summarize(trades, 100.0, 105.0)
+    s = bt.summarize(trades, 0.0, 5.0)
     assert s["wins"] == 1 and s["losses"] == 1
     assert abs(s["winrate"] - 50.0) < 1e-9
     assert abs(s["profit_factor"] - 2.0) < 1e-9
+    assert abs(s["avg_pnl"] - 2.5) < 1e-9
+    assert abs(s["max_drawdown_usd"] - 5.0) < 1e-9
+
+
+def test_max_drawdown_usd(bt):
+    assert abs(bt.max_drawdown_usd([0, 10, 4, 12]) - 6.0) < 1e-9
+    assert bt.max_drawdown_usd([]) == 0.0
 
 
 def test_symbol_from_tf_path(bt):
     assert bt.symbol_from_tf_path(Path("BTC_USDT_USDT_1h.csv"), "1h") == "BTC/USDT:USDT"
     assert bt.symbol_from_tf_path(Path("ETH_USDT_USDT_4h.csv"), "4h") == "ETH/USDT:USDT"
     assert bt.symbol_from_tf_path(Path("SOL_USDT_USDT_1d.csv"), "1d") == "SOL/USDT:USDT"
+
+
+def test_csv_path_for_no_double_csv(bt):
+    p = bt.csv_path_for("BTC/USDT:USDT", "1d")
+    assert p.name == "BTC_USDT_USDT_1d.csv"
+    assert not str(p).endswith(".csv.csv")
 
 
 def test_tf_config_and_results_paths(bt):
@@ -121,6 +143,24 @@ def test_tf_config_and_results_paths(bt):
     assert c4.name == "backtest_trades_4h.csv"
     p1, _ = bt.results_paths("1h")
     assert p1.name == "backtest_results.txt"
+    p200, c200 = bt.results_paths("1d", tag="200", file_suffix="fixed")
+    assert p200.name == "backtest_results_200_1d_fixed.txt"
+    assert c200.name == "backtest_trades_200_1d_fixed.csv"
+    assert bt.POSITION_SIZE_USD == 200.0
+
+
+def test_cmc_resolve_and_select(bt):
+    from cmc_universe import resolve_bingx_base
+
+    avail = {"BTC", "ETH", "1000PEPE", "FLOKI"}
+    assert resolve_bingx_base("BTC", avail) == "BTC"
+    assert resolve_bingx_base("PEPE", avail) == "1000PEPE"
+    assert resolve_bingx_base("FLOKI", avail) == "FLOKI"
+    assert resolve_bingx_base("NOPE", avail) is None
+    # select_cmc_symbols работает на реальных data/ если есть CSV
+    pairs = bt.select_cmc_symbols("1h", n=5)
+    assert 1 <= len(pairs) <= 5
+    assert all("/" in s for s, _ in pairs)
 
 
 def test_enrich_sniper_calls_bot_logic(bt, monkeypatch):
