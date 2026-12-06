@@ -141,6 +141,7 @@ pytest -q
 | Матрица API всего сканера + `run_bot` | `test_coverage_matrix.py` |
 | Глобальный smoke | `test_project_global.py` |
 | `send_history` / `test_history` | `test_history_scripts.py` |
+| бэктест SMS+Breakout | `test_backtest.py` |
 
 ## Индикатор TradingView
 
@@ -162,7 +163,7 @@ pytest -q
 
 ```
 bingx_scanner.py                 # сканер, сигналы, Telegram-меню, сон, настройки
-тест стратегии/                  # отдельный бот для теста стратегий (в работе)
+тест стратегии/                  # бэктест SMS+Breakout (backtest.py)
 indicators/SMS_Breakout_BingX.pine
 INDICATOR.md                     # инструкция по индикатору
 send_history.py

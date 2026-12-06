@@ -1,0 +1,47 @@
+============================================================
+BACKTEST SMS + Breakout
+Pivot L/R = 6/1 | risk = 2% | max hold = 24h | top = 3
+============================================================
+
+--- Общая статистика ---
+Сделок:           18
+Прибыльных:       6
+Убыточных:        12
+В ноль:           0
+Winrate:          33.33%
+
+--- Финансы ---
+Старт:            $100.00
+Финиш:            $101.20
+Net PnL:          $1.20
+Profit Factor:    1.052
+Max Drawdown:     8.77%
+
+--- SMS ---
+Сделок: 18 | WR 33.33% | Net $1.20 | PF 1.052
+
+--- Breakout ---
+Сделок: 0 | WR 0.00% | Net $0.00 | PF 0.000
+
+--- Сделки ---
+time                   type      dir      symbol                        pnl res     
+2026-11-17 15:00:00    SMS       bullish  SOL/USDT:USDT              1.9284 win     
+2026-11-18 12:00:00    SMS       bullish  ETH/USDT:USDT             -2.0285 loss    
+2026-11-19 04:00:00    SMS       bearish  SOL/USDT:USDT             -2.0865 loss    
+2026-11-19 12:00:00    SMS       bullish  ETH/USDT:USDT             -1.9879 loss    
+2026-11-19 12:00:00    SMS       bullish  SOL/USDT:USDT             -2.0448 loss    
+2026-11-19 17:00:00    SMS       bullish  BTC/USDT:USDT             -2.0000 loss    
+2026-11-20 10:00:00    SMS       bearish  BTC/USDT:USDT              5.7374 win     
+2026-11-20 12:00:00    SMS       bullish  ETH/USDT:USDT             -1.9482 loss    
+2026-11-21 14:00:00    SMS       bearish  SOL/USDT:USDT              4.4666 win     
+2026-11-23 00:00:00    SMS       bearish  BTC/USDT:USDT             -2.0747 loss    
+2026-11-23 01:00:00    SMS       bearish  SOL/USDT:USDT             -2.0932 loss    
+2026-11-26 15:00:00    SMS       bullish  BTC/USDT:USDT              2.9777 win     
+2026-11-26 23:00:00    SMS       bullish  ETH/USDT:USDT              7.2899 win     
+2026-11-27 15:00:00    SMS       bullish  SOL/USDT:USDT             -1.3694 timeout 
+2026-11-29 23:00:00    SMS       bullish  BTC/USDT:USDT             -2.0928 loss    
+2026-11-29 23:00:00    SMS       bullish  ETH/USDT:USDT              1.7362 win     
+2026-12-01 14:00:00    SMS       bullish  BTC/USDT:USDT             -1.1223 timeout 
+2026-12-01 14:00:00    SMS       bullish  ETH/USDT:USDT             -2.0897 loss    
+
+============================================================
