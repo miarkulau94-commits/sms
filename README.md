@@ -142,20 +142,31 @@ pytest -q
 | Глобальный smoke | `test_project_global.py` |
 | `send_history` / `test_history` | `test_history_scripts.py` |
 
-## Индикатор TradingView (локально)
+## Индикатор TradingView
 
-Папка `indicators/` **не в git** (личный Pine-скрипт).  
-Если файл есть локально: `indicators/SMS_Breakout_BingX.pine` (v6).
+Файл в репозитории: [`indicators/SMS_Breakout_BingX.pine`](indicators/SMS_Breakout_BingX.pine) — **Pine Script v6**.  
+Зеркало логики бота (SMS + Breakout) на графике BingX.
 
-Ссылка в алерте: `https://www.tradingview.com/symbols/EWZSUSDT.P/?exchange=BINGX`
+Подробная установка: [INDICATOR.md](INDICATOR.md).
+
+Кратко:
+
+1. TradingView → график `BINGX:…USDT.P` (нужный ТФ, обычно **1H**).  
+2. Pine Editor → вставь весь код из файла → Save → Add to chart.  
+3. Пивоты по умолчанию **Left=6 / Right=1** (как у бота); меняй в настройках индикатора.  
+4. На графике: `SMS↑/↓`, `BRK↑/↓`, линии Entry/SL/TP, панель справа.
+
+Ссылка в Telegram-алерте: `https://www.tradingview.com/symbols/EWZSUSDT.P/?exchange=BINGX`
 
 ## Структура
 
 ```
-bingx_scanner.py      # сканер, сигналы, Telegram-меню, сон, настройки
+bingx_scanner.py                 # сканер, сигналы, Telegram-меню, сон, настройки
+indicators/SMS_Breakout_BingX.pine
+INDICATOR.md                     # инструкция по индикатору
 send_history.py
 test_history.py
-tests/                # юнит-тесты (весь проект)
+tests/                           # юнит-тесты
 DEPLOY.md
 SERVER_COMMANDS.md
 pytest.ini
