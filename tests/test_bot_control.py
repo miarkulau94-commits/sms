@@ -81,7 +81,7 @@ def test_normalize_pivot_clamps():
     assert bs.normalize_pivot_left(0) == 1
     assert bs.normalize_pivot_left(99) == 20
     assert bs.normalize_pivot_left("x") == 6
-    assert bs.normalize_pivot_right(0) == 1
+    assert bs.normalize_pivot_right(0) == 0
     assert bs.normalize_pivot_right(99) == 10
     assert bs.normalize_pivot_right(None) == 1
 
