@@ -19,9 +19,9 @@ from tests.conftest import make_ohlcv
 
 def test_normalize_signal_tfs_order_and_default():
     assert bs.normalize_signal_tfs(["1d", "1h", "4h"]) == ["1h", "4h", "1d"]
-    assert bs.normalize_signal_tfs(["nope"]) == ["1h"]
-    assert bs.normalize_signal_tfs(None) == ["1h"]
-    assert bs.normalize_signal_tfs([]) == ["1h"]
+    assert bs.normalize_signal_tfs(["nope"]) == ["1h", "4h"]
+    assert bs.normalize_signal_tfs(None) == ["1h", "4h"]
+    assert bs.normalize_signal_tfs([]) == ["1h", "4h"]
     assert bs.normalize_signal_tfs(("4h",)) == ["4h"]
 
 
@@ -50,9 +50,10 @@ def test_load_settings_default_when_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(bs, "SETTINGS_PATH", tmp_path / "missing.json")
     got = bs.load_bot_settings()
     assert got["paused"] is False
-    assert got["signal_tfs"] == ["1h"]
+    assert got["signal_tfs"] == ["1h", "4h"]
     assert got["pivot_left"] == 6
     assert got["pivot_right"] == 1
+    assert got["sniper_sms_only"] is True
 
 
 def test_load_settings_corrupt_json_returns_default(tmp_path, monkeypatch):
@@ -61,10 +62,11 @@ def test_load_settings_corrupt_json_returns_default(tmp_path, monkeypatch):
     path.write_text("{not-json", encoding="utf-8")
     monkeypatch.setattr(bs, "SETTINGS_PATH", path)
     got = bs.load_bot_settings()
-    assert got["signal_tfs"] == ["1h"]
+    assert got["signal_tfs"] == ["1h", "4h"]
     assert got["paused"] is False
     assert got["pivot_left"] == bs.DEFAULT_PIVOT_LEFT
     assert got["pivot_right"] == bs.DEFAULT_PIVOT_RIGHT
+    assert got["sniper_sms_only"] is True
 
 
 def test_save_settings_normalizes_invalid_tfs(tmp_path, monkeypatch):
@@ -301,6 +303,7 @@ def test_bot_menu_commands_list():
         "mode_1h",
         "mode_4h",
         "mode_1d",
+        "mode_1h4h",
         "mode_4h1d",
         "mode_all",
         "pivots",
@@ -321,6 +324,7 @@ def test_bot_menu_descriptions_have_hints():
     assert "снайпер" in by_cmd["mode_1h"].lower() and "4h" in by_cmd["mode_1h"]
     assert "снайпер" in by_cmd["mode_4h"].lower() and "1d" in by_cmd["mode_4h"]
     assert "без старшего" in by_cmd["mode_1d"].lower()
+    assert "1h" in by_cmd["mode_1h4h"] and "4h" in by_cmd["mode_1h4h"]
     assert "4h" in by_cmd["mode_4h1d"] and "1d" in by_cmd["mode_4h1d"]
     assert "1h" in by_cmd["mode_all"]
     assert "6/1" in by_cmd["pivots"] or "6 / 1" in by_cmd["pivots"]
@@ -754,6 +758,7 @@ def test_scan_uses_custom_pivots(monkeypatch):
             "signal_tfs": ["1h"],
             "pivot_left": 8,
             "pivot_right": 2,
+            "sniper_sms_only": False,
         },
     )
     df = make_ohlcv(n=60)
@@ -778,7 +783,7 @@ def test_scan_1h_sniper_false_when_4h_mismatch(monkeypatch):
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
-        lambda: {"paused": False, "signal_tfs": ["1h"]},
+        lambda: {"paused": False, "signal_tfs": ["1h"], "sniper_sms_only": False},
     )
     df = make_ohlcv(n=60)
     sig = {
@@ -812,23 +817,22 @@ def test_scan_multi_tf_prefers_sniper(monkeypatch):
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
-        lambda: {"paused": False, "signal_tfs": ["1h", "4h"]},
+        lambda: {
+            "paused": False,
+            "signal_tfs": ["1h", "4h"],
+            "sniper_sms_only": True,
+        },
     )
     df = make_ohlcv(n=60)
-
-    def sms(df_arg, symbol="", **_k):
-        # вызывается по разу на каждый TF; отличим по счётчику
-        return []
-
     calls = {"n": 0}
 
-    def brk(df_arg, symbol="", **_k):
+    def sms(df_arg, symbol="", **_k):
         calls["n"] += 1
         if calls["n"] == 1:
-            # 1h — ordinary (will set via trends: direction bullish, 4h bearish)
+            # 1h ordinary SMS (не снайпер при 4h mismatch) — фильтр отбросит
             return [{
                 "symbol": symbol,
-                "signal_type": "Breakout",
+                "signal_type": "SMS",
                 "direction": "bullish",
                 "entry": 1.0,
                 "stop": 0.9,
@@ -836,6 +840,7 @@ def test_scan_multi_tf_prefers_sniper(monkeypatch):
                 "timestamp": df["timestamp"].iloc[-2],
                 "volume": 1.0,
             }]
+        # 4h sniper SMS
         return [{
             "symbol": symbol,
             "signal_type": "SMS",
@@ -847,13 +852,13 @@ def test_scan_multi_tf_prefers_sniper(monkeypatch):
             "volume": 1.0,
         }]
 
-    # trends: 1h bullish, 4h bearish, 1d bearish → 4h signal bearish is sniper
+    # trends: 1h bullish, 4h bearish, 1d bearish → 4h bearish = sniper
     trends = iter(["bullish", "bearish", "bearish"])
 
     with patch("bingx_scanner.get_all_usdt_futures", return_value=["X/USDT:USDT"]), patch(
         "bingx_scanner.update_data", return_value=df
     ), patch("bingx_scanner.find_sms_signals", side_effect=sms), patch(
-        "bingx_scanner.find_breaker_signals", side_effect=brk
+        "bingx_scanner.find_breaker_signals", return_value=[]
     ), patch("bingx_scanner.get_trend", side_effect=lambda *_a, **_k: next(trends)), patch(
         "bingx_scanner.send_telegram_alert", return_value=True
     ) as send, patch("bingx_scanner.rate_limit_sleep"):
@@ -863,6 +868,7 @@ def test_scan_multi_tf_prefers_sniper(monkeypatch):
     assert sent["is_sniper"] is True
     assert sent["timeframe"] == "4h"
     assert sent["direction"] == "bearish"
+    assert sent["signal_type"] == "SMS"
 
 
 def test_scan_stops_mid_loop_on_pause(monkeypatch):

@@ -50,9 +50,11 @@ PIVOT_RIGHT_MIN, PIVOT_RIGHT_MAX = 1, 10
 
 DEFAULT_BOT_SETTINGS: dict = {
     "paused": False,
-    "signal_tfs": ["1h"],
+    "signal_tfs": ["1h", "4h"],
     "pivot_left": DEFAULT_PIVOT_LEFT,
     "pivot_right": DEFAULT_PIVOT_RIGHT,
+    # только снайперский SMS (без обычных SMS и без Breakout)
+    "sniper_sms_only": True,
 }
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
@@ -831,11 +833,11 @@ def _tradingview_bingx_url(symbol: str) -> str:
 
 
 def normalize_signal_tfs(tfs: list | tuple | None) -> list[str]:
-    """Оставляет только 1h/4h/1d в стабильном порядке; пусто → ['1h']."""
+    """Оставляет только 1h/4h/1d в стабильном порядке; пусто → дефолт настроек."""
     allowed = set(TIMEFRAMES)
     chosen = {str(t) for t in (tfs or []) if str(t) in allowed}
     out = [t for t in TIMEFRAMES if t in chosen]
-    return out or ["1h"]
+    return out or list(DEFAULT_BOT_SETTINGS["signal_tfs"])
 
 
 def normalize_pivot_left(value) -> int:
@@ -860,6 +862,7 @@ def _default_settings() -> dict:
         "signal_tfs": list(DEFAULT_BOT_SETTINGS["signal_tfs"]),
         "pivot_left": int(DEFAULT_BOT_SETTINGS["pivot_left"]),
         "pivot_right": int(DEFAULT_BOT_SETTINGS["pivot_right"]),
+        "sniper_sms_only": bool(DEFAULT_BOT_SETTINGS["sniper_sms_only"]),
     }
 
 
@@ -879,6 +882,12 @@ def load_bot_settings() -> dict:
                         "pivot_right": normalize_pivot_right(
                             raw.get("pivot_right", DEFAULT_PIVOT_RIGHT)
                         ),
+                        "sniper_sms_only": bool(
+                            raw.get(
+                                "sniper_sms_only",
+                                DEFAULT_BOT_SETTINGS["sniper_sms_only"],
+                            )
+                        ),
                     }
         except Exception as exc:
             print(f"[warn] load_bot_settings: {exc}")
@@ -895,6 +904,12 @@ def save_bot_settings(settings: dict) -> dict:
         ),
         "pivot_right": normalize_pivot_right(
             settings.get("pivot_right", DEFAULT_PIVOT_RIGHT)
+        ),
+        "sniper_sms_only": bool(
+            settings.get(
+                "sniper_sms_only",
+                DEFAULT_BOT_SETTINGS["sniper_sms_only"],
+            )
         ),
     }
     with _settings_lock:
@@ -1063,6 +1078,7 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
             trend_4h = get_trend(df_4h, left=pivot_left, right=pivot_right)
             trend_1d = get_trend(df_1d, left=pivot_left, right=pivot_right)
 
+            sniper_sms_only = bool(settings.get("sniper_sms_only", True))
             signals: list[dict] = []
             for tf in signal_tfs:
                 df_tf = dfs[tf]
@@ -1073,13 +1089,15 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     left=pivot_left,
                     right=pivot_right,
                 )
-                brk = find_breaker_signals(
-                    df_tf,
-                    symbol=symbol,
-                    only_last=True,
-                    left=pivot_left,
-                    right=pivot_right,
-                )
+                brk: list[dict] = []
+                if not sniper_sms_only:
+                    brk = find_breaker_signals(
+                        df_tf,
+                        symbol=symbol,
+                        only_last=True,
+                        left=pivot_left,
+                        right=pivot_right,
+                    )
                 for sig in list(sms) + list(brk):
                     item = dict(sig)
                     item["timeframe"] = tf
@@ -1093,6 +1111,10 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     item["trend_1h"] = trend_1h
                     if "signal_type" not in item:
                         item["signal_type"] = "SMS"
+                    if sniper_sms_only and not (
+                        item.get("signal_type") == "SMS" and item["is_sniper"]
+                    ):
+                        continue
                     signals.append(item)
 
             if not signals:
@@ -1288,6 +1310,7 @@ _MODE_PRESETS: dict[str, list[str]] = {
     "1h": ["1h"],
     "4h": ["4h"],
     "1d": ["1d"],
+    "1h4h": ["1h", "4h"],
     "4h1d": ["4h", "1d"],
     "all": ["1h", "4h", "1d"],
 }
@@ -1300,6 +1323,7 @@ BOT_MENU_COMMANDS: list[dict[str, str]] = [
     {"command": "mode_1h", "description": "⏱ Поиск на 1h · снайпер = 4h+1d"},
     {"command": "mode_4h", "description": "⏱ Поиск на 4h · снайпер = 1d"},
     {"command": "mode_1d", "description": "⏱ Поиск на 1d · без старшего фильтра"},
+    {"command": "mode_1h4h", "description": "⏱ Поиск на 1h + 4h (снайпер SMS)"},
     {"command": "mode_4h1d", "description": "⏱ Поиск на 4h + 1d вместе"},
     {"command": "mode_all", "description": "⏱ Поиск на всех ТФ: 1h+4h+1d"},
     {"command": "pivots", "description": "📐 Пивоты Left/Right (дефолт 6/1)"},
@@ -1429,8 +1453,9 @@ def _mode_pick_keyboard() -> dict:
                 {"text": "1d", "callback_data": "pick:1d"},
             ],
             [
+                {"text": "1h + 4h", "callback_data": "pick:1h4h"},
                 {"text": "4h + 1d", "callback_data": "pick:4h1d"},
-                {"text": "все (1h+4h+1d)", "callback_data": "pick:all"},
+                {"text": "все", "callback_data": "pick:all"},
             ],
             [{"text": "❌ Закрыть", "callback_data": "pick:cancel"}],
         ]
@@ -1467,11 +1492,14 @@ def _settings_status_text() -> str:
     tfs = ", ".join(normalize_signal_tfs(s.get("signal_tfs")))
     left = normalize_pivot_left(s.get("pivot_left", DEFAULT_PIVOT_LEFT))
     right = normalize_pivot_right(s.get("pivot_right", DEFAULT_PIVOT_RIGHT))
+    sniper_only = bool(s.get("sniper_sms_only", True))
+    alert_mode = "только снайпер SMS" if sniper_only else "SMS + Breakout (все)"
     sleep_s = seconds_until_next_selected_candles(s.get("signal_tfs"))
     return (
         f"<b>Статус бота</b>\n"
         f"Состояние: {state}\n"
         f"Поиск сигналов: <b>{html.escape(tfs)}</b>\n"
+        f"Алерты: <b>{html.escape(alert_mode)}</b>\n"
         f"Pivot: Left=<b>{left}</b> Right=<b>{right}</b>\n"
         f"Данные качаются: 1h, 4h, 1d\n"
         f"До следующего скана (по выбранным ТФ): ~{sleep_s / 60:.0f} мин\n"
@@ -1492,8 +1520,10 @@ def _help_text() -> str:
         "⏱ /mode_1h — 1h · снайпер = 4h+1d\n"
         "⏱ /mode_4h — 4h · снайпер = 1d\n"
         "⏱ /mode_1d — 1d · без старшего фильтра\n"
+        "⏱ /mode_1h4h — 1h + 4h (дефолт, снайпер SMS)\n"
         "⏱ /mode_4h1d — 4h + 1d\n"
         "⏱ /mode_all — 1h + 4h + 1d\n\n"
+        "По умолчанию алерты: <b>только снайперский SMS</b> на выбранных ТФ.\n\n"
         "<b>Пивоты</b>\n"
         "📐 /pivots — мастер Left → Right\n"
         "   или сразу: <code>/pivots 6 1</code> (дефолт бота)\n\n"
@@ -1623,6 +1653,7 @@ def handle_telegram_message(msg: dict) -> None:
         "/mode_1h": "1h",
         "/mode_4h": "4h",
         "/mode_1d": "1d",
+        "/mode_1h4h": "1h4h",
         "/mode_4h1d": "4h1d",
         "/mode_all": "all",
     }

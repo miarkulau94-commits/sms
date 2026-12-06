@@ -243,6 +243,7 @@ def test_bot_menu_commands_include_pivots_and_modes():
         "mode_1h",
         "mode_4h",
         "mode_1d",
+        "mode_1h4h",
         "mode_4h1d",
         "mode_all",
         "pivots",

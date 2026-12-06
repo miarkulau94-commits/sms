@@ -12,7 +12,7 @@
   1h → тренд 4h и 1d
   4h → тренд 1d
   1d → без старшего фильтра
-Сделки: все сигналы (обычные + снайпер), флаг is_sniper в отчёте.
+Сделки: по умолчанию все сигналы; фильтры --sms-only / --sniper-only.
 """
 
 from __future__ import annotations
@@ -113,6 +113,8 @@ class BacktestStats:
     position_pct: float = 1.0
     pivot_left: int = PIVOT_LEFT
     pivot_right: int = PIVOT_RIGHT
+    sms_only: bool = False
+    sniper_only: bool = False
 
 
 def results_paths(
@@ -381,23 +383,25 @@ def collect_signals(
     left: int = PIVOT_LEFT,
     right: int = PIVOT_RIGHT,
     min_bars: int = 50,
+    sms_only: bool = False,
 ) -> list[dict]:
     out: list[dict] = []
     out.extend(
         bs.find_sms_signals(df, symbol=symbol, left=left, right=right, only_last=False)
     )
-    start = max(min_bars, left + right + 20)
-    seen: set[tuple] = set()
-    for i in range(start, len(df)):
-        window = df.iloc[: i + 1].reset_index(drop=True)
-        for sig in bs.find_breaker_signals(
-            window, symbol=symbol, left=left, right=right, only_last=True
-        ):
-            key = (sig["signal_type"], sig["direction"], str(sig["timestamp"]))
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append(sig)
+    if not sms_only:
+        start = max(min_bars, left + right + 20)
+        seen: set[tuple] = set()
+        for i in range(start, len(df)):
+            window = df.iloc[: i + 1].reset_index(drop=True)
+            for sig in bs.find_breaker_signals(
+                window, symbol=symbol, left=left, right=right, only_last=True
+            ):
+                key = (sig["signal_type"], sig["direction"], str(sig["timestamp"]))
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append(sig)
     out.sort(key=lambda s: pd.Timestamp(s["timestamp"]))
     return out
 
@@ -510,13 +514,23 @@ def run_symbol_backtest(
     limit_entry: bool = False,
     compound: bool = False,
     position_pct: float = 1.0,
+    sms_only: bool = False,
+    sniper_only: bool = False,
 ) -> tuple[list[Trade], float]:
     """
     entry_delay_bars: алерт через N свечей после SMS/Breakout.
     limit_entry: после алерта вход ТОЛЬКО лимитом по Entry бота (без маркета).
     compound: сложный % — размер = equity * position_pct (1.0 = 100% депозита).
+    sms_only / sniper_only: фильтры сделок (как режим бота «только снайпер SMS»).
     """
-    signals = collect_signals(df_signal, symbol, left=left, right=right, min_bars=min_bars)
+    signals = collect_signals(
+        df_signal,
+        symbol,
+        left=left,
+        right=right,
+        min_bars=min_bars,
+        sms_only=sms_only,
+    )
     trades: list[Trade] = []
     busy_until = -1
     equity = deposit  # fixed: кумулятивный PnL; compound: депозит
@@ -544,6 +558,11 @@ def run_symbol_backtest(
         stop = float(sig["stop"])
         tp = float(sig["tp"])
         direction = str(sig["direction"])
+        if sms_only and str(sig.get("signal_type", "SMS")) != "SMS":
+            continue
+        is_sniper = enrich_sniper(sig, signal_tf, dfs_all, left, right, min_bars)
+        if sniper_only and not is_sniper:
+            continue
 
         if delay > 0:
             why = path_invalidated_before_entry(
@@ -578,7 +597,6 @@ def run_symbol_backtest(
         if qty <= 0:
             continue
 
-        is_sniper = enrich_sniper(sig, signal_tf, dfs_all, left, right, min_bars)
         exit_price, exit_time, result, exit_idx = simulate_exit(
             df_signal, entry_idx, direction, entry, stop, tp, max_hold
         )
@@ -714,6 +732,8 @@ def format_report(
     position_pct: float = 1.0,
     pivot_left: int = PIVOT_LEFT,
     pivot_right: int = PIVOT_RIGHT,
+    sms_only: bool = False,
+    sniper_only: bool = False,
 ) -> str:
     higher = ", ".join(TF_CONFIG[timeframe]["higher"]) or "—"
     fee_pct = FEE_RATE_ROUNDTRIP * 100.0
@@ -727,6 +747,16 @@ def format_report(
         "вход: ЛИМИТ по Entry бота только ПОСЛЕ алерта"
         if limit_entry
         else "вход: по цене сигнала (+slip) после алерта"
+    )
+    filter_bits = []
+    if sms_only:
+        filter_bits.append("SMS only")
+    if sniper_only:
+        filter_bits.append("sniper only")
+    filter_note = (
+        "фильтр: " + " + ".join(filter_bits)
+        if filter_bits
+        else "фильтр: все сигналы (SMS+Breakout, обычные+снайпер)"
     )
     if compound:
         mode_title = "COMPOUND"
@@ -765,6 +795,7 @@ def format_report(
         f"BACKTEST SMS + Breakout | TF={timeframe} | {mode_title}",
         size_line,
         f"Сигнал: {timeframe} | старшие тренды (снайпер): {higher}",
+        f"{filter_note}",
         f"{delay_note}",
         f"{entry_mode}",
         "=" * 60,
@@ -833,6 +864,8 @@ def run_backtest(
     position_pct: float = 1.0,
     pivot_left: int | None = None,
     pivot_right: int | None = None,
+    sms_only: bool = False,
+    sniper_only: bool = False,
 ) -> BacktestStats:
     if timeframe not in TF_CONFIG:
         raise ValueError(f"tf must be one of {list(TF_CONFIG)}")
@@ -860,6 +893,8 @@ def run_backtest(
             position_pct=position_pct,
             pivot_left=left,
             pivot_right=right,
+            sms_only=sms_only,
+            sniper_only=sniper_only,
         )
 
     print(
@@ -867,6 +902,7 @@ def run_backtest(
         f"suffix={file_suffix or '—'} pivot={left}/{right} "
         f"{'compound '+str(int(position_pct*100))+'% equity=$'+format(initial,'.0f') if compound else 'size=$'+format(position_size,'.0f')} "
         f"entry_delay={entry_delay_bars} limit_entry={limit_entry} "
+        f"sms_only={sms_only} sniper_only={sniper_only} "
         f"монет={len(pairs)} max_hold={max_hold} higher={higher or '—'} data={DATA_DIR}"
     )
     all_trades: list[Trade] = []
@@ -906,6 +942,8 @@ def run_backtest(
             limit_entry=limit_entry,
             compound=compound,
             position_pct=position_pct,
+            sms_only=sms_only,
+            sniper_only=sniper_only,
         )
         all_trades.extend(trades)
         done += 1
@@ -938,6 +976,8 @@ def run_backtest(
         position_pct=position_pct,
         pivot_left=left,
         pivot_right=right,
+        sms_only=sms_only,
+        sniper_only=sniper_only,
     )
 
 
@@ -962,6 +1002,8 @@ def save_results(stats_obj: BacktestStats) -> dict:
         position_pct=stats_obj.position_pct,
         pivot_left=stats_obj.pivot_left,
         pivot_right=stats_obj.pivot_right,
+        sms_only=stats_obj.sms_only,
+        sniper_only=stats_obj.sniper_only,
     )
     if (
         stats_obj.tag
@@ -969,6 +1011,8 @@ def save_results(stats_obj: BacktestStats) -> dict:
         or stats_obj.entry_delay_bars
         or stats_obj.limit_entry
         or stats_obj.compound
+        or stats_obj.sms_only
+        or stats_obj.sniper_only
     ):
         header = (
             f"universe={stats_obj.universe} tag={stats_obj.tag or '—'} "
@@ -977,7 +1021,8 @@ def save_results(stats_obj: BacktestStats) -> dict:
             f"deposit=${stats_obj.initial_deposit:.0f} "
             f"pivot={stats_obj.pivot_left}/{stats_obj.pivot_right} "
             f"entry_delay={stats_obj.entry_delay_bars} "
-            f"limit_entry={stats_obj.limit_entry}\n"
+            f"limit_entry={stats_obj.limit_entry} "
+            f"sms_only={stats_obj.sms_only} sniper_only={stats_obj.sniper_only}\n"
         )
         report = header + report
     txt_path, csv_path = results_paths(
@@ -1081,6 +1126,16 @@ if __name__ == "__main__":
     )
     parser.add_argument("--pivot-left", type=int, default=None, help="Pivot Left (default 6)")
     parser.add_argument("--pivot-right", type=int, default=None, help="Pivot Right (default 1)")
+    parser.add_argument(
+        "--sms-only",
+        action="store_true",
+        help="только SMS (без Breakout)",
+    )
+    parser.add_argument(
+        "--sniper-only",
+        action="store_true",
+        help="только снайперские сигналы",
+    )
     args = parser.parse_args()
 
     if args.compound:
@@ -1091,7 +1146,8 @@ if __name__ == "__main__":
         f"=== Backtest SMS + Breakout | TF={args.tf} universe={args.universe} "
         f"{'compound '+str(int(args.position_pct*100))+'% $'+format(initial,'.0f') if args.compound else 'size=$'+format(args.position_size,'.0f')} "
         f"pivot_right={args.pivot_right} entry_delay={args.entry_delay} "
-        f"limit_entry={args.limit_entry} ==="
+        f"limit_entry={args.limit_entry} sms_only={args.sms_only} "
+        f"sniper_only={args.sniper_only} ==="
     )
     result = run_backtest(
         timeframe=args.tf,
@@ -1108,5 +1164,7 @@ if __name__ == "__main__":
         position_pct=args.position_pct,
         pivot_left=args.pivot_left,
         pivot_right=args.pivot_right,
+        sms_only=args.sms_only,
+        sniper_only=args.sniper_only,
     )
     save_results(result)

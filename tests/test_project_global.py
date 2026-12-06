@@ -112,7 +112,8 @@ def test_constants_defined():
     assert bs.BOOTSTRAP_DAYS["1h"] > 0
     assert bs.DEFAULT_PIVOT_LEFT == 6
     assert bs.DEFAULT_PIVOT_RIGHT == 1
-    assert bs.DEFAULT_BOT_SETTINGS["signal_tfs"] == ["1h"]
+    assert bs.DEFAULT_BOT_SETTINGS["signal_tfs"] == ["1h", "4h"]
+    assert bs.DEFAULT_BOT_SETTINGS["sniper_sms_only"] is True
     assert bs.DEFAULT_BOT_SETTINGS["pivot_left"] == 6
     assert "pivots" in {c["command"] for c in bs.BOT_MENU_COMMANDS}
 
@@ -308,6 +309,15 @@ def test_update_data_no_new_rows_returns_existing(tmp_path, monkeypatch):
 def test_scan_sends_breakout(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(bs, "paused_symbols", {})
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {
+            "paused": False,
+            "signal_tfs": ["1h", "4h"],
+            "sniper_sms_only": False,
+        },
+    )
     df = make_ohlcv(n=60)
     sig = {
         "symbol": "ETH/USDT:USDT",

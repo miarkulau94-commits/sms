@@ -236,3 +236,23 @@ def test_run_symbol_backtest_returns_equity(bt):
     )
     assert isinstance(trades, list)
     assert equity > 0
+
+
+def test_sniper_only_skips_non_sniper(bt, monkeypatch):
+    df = make_ohlcv(n=120, seed=11)
+    monkeypatch.setattr(bt, "enrich_sniper", lambda *a, **k: False)
+    trades, _ = bt.run_symbol_backtest(
+        df,
+        "T/USDT:USDT",
+        deposit=0.0,
+        signal_tf="1h",
+        dfs_htf={},
+        max_hold=24,
+        min_bars=40,
+        tol=pd.Timedelta(hours=2),
+        left=2,
+        right=2,
+        sms_only=True,
+        sniper_only=True,
+    )
+    assert trades == []
