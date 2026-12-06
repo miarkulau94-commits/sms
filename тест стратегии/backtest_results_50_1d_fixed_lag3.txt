@@ -1,0 +1,36 @@
+universe=cmc200 tag=50 suffix=fixed_lag3 top_n=50 position=$200 entry_delay=3
+============================================================
+BACKTEST SMS + Breakout | TF=1d | FIXED SIZE
+Pivot L/R = 6/1 | position = $200 | fee RT = 0.05% | slip = 0.10% | max hold = 10 bars | top = 50
+Сигнал: 1d | старшие тренды (снайпер): —
+alert delay = 3 bars (Entry/SL/TP как в боте)
+============================================================
+
+--- Общая статистика ---
+Сделок:           4 (снайпер: 0)
+Прибыльных:       1
+Убыточных:        3
+В ноль:           0
+Winrate:          25.00%
+
+--- Финансы (фикс. размер) ---
+Размер позиции:   $200.00
+Общая прибыль:    $-40.96
+Средняя сделка:   $-10.24
+Profit Factor:    0.083
+Max Drawdown:     $44.66
+
+--- SMS ---
+Сделок: 3 | WR 33.33% | Net $-20.51 | PF 0.153
+
+--- Breakout ---
+Сделок: 1 | WR 0.00% | Net $-20.45 | PF 0.000
+
+--- Сделки ---
+time                   tf  type      dir      snip  symbol                        pnl res     
+2026-09-24 00:00:00    1d  Breakout  bullish  N     XMR/USDT:USDT            -20.4474 loss    
+2026-10-11 00:00:00    1d  SMS       bullish  N     ETH/USDT:USDT              3.6962 win     
+2026-10-20 00:00:00    1d  SMS       bearish  N     TRX/USDT:USDT             -2.8233 loss    
+2026-11-02 00:00:00    1d  SMS       bullish  N     BCH/USDT:USDT            -21.3867 loss    
+
+============================================================

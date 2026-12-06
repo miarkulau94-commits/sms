@@ -131,6 +131,21 @@ def test_csv_path_for_no_double_csv(bt):
     assert not str(p).endswith(".csv.csv")
 
 
+def test_path_invalidated_before_entry(bt):
+    df = make_ohlcv(n=20, start_price=100.0, seed=1)
+    df = df.copy()
+    # bar 5: пробой стопа long
+    df.loc[5, ["open", "high", "low", "close"]] = [100, 101, 90, 95]
+    why = bt.path_invalidated_before_entry(
+        df, signal_idx=3, entry_idx=6, direction="bullish", stop=94.0, tp=120.0
+    )
+    assert why == "stop_before_entry"
+    ok = bt.path_invalidated_before_entry(
+        df, signal_idx=3, entry_idx=4, direction="bullish", stop=50.0, tp=200.0
+    )
+    assert ok is None
+
+
 def test_tf_config_and_results_paths(bt):
     assert set(bt.TF_CONFIG) == {"1h", "4h", "1d"}
     assert bt.TF_CONFIG["4h"]["higher"] == ("1d",)
