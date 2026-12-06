@@ -109,6 +109,8 @@ class BacktestStats:
     position_size: float = POSITION_SIZE_USD
     entry_delay_bars: int = 0
     limit_entry: bool = False
+    compound: bool = False
+    position_pct: float = 1.0
 
 
 def results_paths(
@@ -504,21 +506,26 @@ def run_symbol_backtest(
     position_size: float = POSITION_SIZE_USD,
     entry_delay_bars: int = 0,
     limit_entry: bool = False,
+    compound: bool = False,
+    position_pct: float = 1.0,
 ) -> tuple[list[Trade], float]:
     """
     entry_delay_bars: алерт через N свечей после SMS/Breakout.
     limit_entry: после алерта вход ТОЛЬКО лимитом по Entry бота (без маркета).
-    Entry/Stop/TP всегда из сигнала бота; до алерта в сделку не входим.
+    compound: сложный % — размер = equity * position_pct (1.0 = 100% депозита).
     """
     signals = collect_signals(df_signal, symbol, left=left, right=right, min_bars=min_bars)
     trades: list[Trade] = []
     busy_until = -1
-    cum_pnl = deposit  # кумулятивная прибыль в $
+    equity = deposit  # fixed: кумулятивный PnL; compound: депозит
     dfs_all = dict(dfs_htf)
     dfs_all[signal_tf] = df_signal
     delay = max(0, int(entry_delay_bars))
+    pct = max(0.0, float(position_pct))
 
     for sig in signals:
+        if compound and equity <= 0:
+            break
         idx = _signal_bar_index(df_signal, sig["timestamp"], tol)
         if idx is None or idx < min_bars:
             continue
@@ -562,7 +569,10 @@ def run_symbol_backtest(
             entry_idx = alert_idx
             entry = apply_entry_slippage(direction, raw_entry)
 
-        qty = position_qty(entry, position_size)
+        size = (equity * pct) if compound else position_size
+        if size <= 0:
+            continue
+        qty = position_qty(entry, size)
         if qty <= 0:
             continue
 
@@ -570,8 +580,8 @@ def run_symbol_backtest(
         exit_price, exit_time, result, exit_idx = simulate_exit(
             df_signal, entry_idx, direction, entry, stop, tp, max_hold
         )
-        pnl = pnl_for_trade(direction, entry, exit_price, position_size)
-        cum_pnl += pnl
+        pnl = pnl_for_trade(direction, entry, exit_price, size)
+        equity += pnl
         busy_until = exit_idx
         entry_time = df_signal.iloc[entry_idx]["timestamp"]
         trades.append(
@@ -588,12 +598,12 @@ def run_symbol_backtest(
                 qty=qty,
                 pnl=pnl,
                 result=result,
-                deposit_after=cum_pnl,
+                deposit_after=equity,
                 is_sniper=is_sniper,
                 timeframe=signal_tf,
             )
         )
-    return trades, cum_pnl
+    return trades, equity
 
 
 def max_drawdown_usd(equity_curve: list[float]) -> float:
@@ -698,6 +708,8 @@ def format_report(
     position_size: float = POSITION_SIZE_USD,
     entry_delay_bars: int = 0,
     limit_entry: bool = False,
+    compound: bool = False,
+    position_pct: float = 1.0,
 ) -> str:
     higher = ", ".join(TF_CONFIG[timeframe]["higher"]) or "—"
     fee_pct = FEE_RATE_ROUNDTRIP * 100.0
@@ -712,12 +724,42 @@ def format_report(
         if limit_entry
         else "вход: по цене сигнала (+slip) после алерта"
     )
+    if compound:
+        mode_title = "COMPOUND"
+        size_line = (
+            f"Pivot L/R = {PIVOT_LEFT}/{PIVOT_RIGHT} | "
+            f"compound {position_pct*100:.0f}% equity | "
+            f"fee RT = {fee_pct:.2f}% | slip = {slip_pct:.2f}% | "
+            f"max hold = {max_hold} bars | top = {top_n}"
+        )
+        finance = [
+            "--- Финансы (сложный %, 100% депозита в сделку) ---",
+            f"Старт депозит:    ${stats['initial']:.2f}",
+            f"Финиш депозит:    ${stats['final']:.2f}",
+            f"Общая прибыль:    ${stats['net_pnl']:.2f}",
+            f"Средняя сделка:   ${stats['avg_pnl']:.2f}",
+            f"Profit Factor:    {stats['profit_factor']:.3f}",
+            f"Max Drawdown:     ${stats['max_drawdown_usd']:.2f}",
+        ]
+    else:
+        mode_title = "FIXED SIZE"
+        size_line = (
+            f"Pivot L/R = {PIVOT_LEFT}/{PIVOT_RIGHT} | position = ${position_size:.0f} | "
+            f"fee RT = {fee_pct:.2f}% | slip = {slip_pct:.2f}% | "
+            f"max hold = {max_hold} bars | top = {top_n}"
+        )
+        finance = [
+            "--- Финансы (фикс. размер) ---",
+            f"Размер позиции:   ${position_size:.2f}",
+            f"Общая прибыль:    ${stats['net_pnl']:.2f}",
+            f"Средняя сделка:   ${stats['avg_pnl']:.2f}",
+            f"Profit Factor:    {stats['profit_factor']:.3f}",
+            f"Max Drawdown:     ${stats['max_drawdown_usd']:.2f}",
+        ]
     lines = [
         "=" * 60,
-        f"BACKTEST SMS + Breakout | TF={timeframe} | FIXED SIZE",
-        f"Pivot L/R = {PIVOT_LEFT}/{PIVOT_RIGHT} | position = ${position_size:.0f} | "
-        f"fee RT = {fee_pct:.2f}% | slip = {slip_pct:.2f}% | "
-        f"max hold = {max_hold} bars | top = {top_n}",
+        f"BACKTEST SMS + Breakout | TF={timeframe} | {mode_title}",
+        size_line,
         f"Сигнал: {timeframe} | старшие тренды (снайпер): {higher}",
         f"{delay_note}",
         f"{entry_mode}",
@@ -730,12 +772,7 @@ def format_report(
         f"В ноль:           {stats['flat']}",
         f"Winrate:          {stats['winrate']:.2f}%",
         "",
-        "--- Финансы (фикс. размер) ---",
-        f"Размер позиции:   ${position_size:.2f}",
-        f"Общая прибыль:    ${stats['net_pnl']:.2f}",
-        f"Средняя сделка:   ${stats['avg_pnl']:.2f}",
-        f"Profit Factor:    {stats['profit_factor']:.3f}",
-        f"Max Drawdown:     ${stats['max_drawdown_usd']:.2f}",
+        *finance,
         "",
         "--- SMS ---",
         f"Сделок: {by_sms['total']} | WR {by_sms['winrate']:.2f}% | "
@@ -761,14 +798,19 @@ def format_report(
     return "\n".join(lines)
 
 
-def print_short_summary(stats: dict, timeframe: str) -> None:
+def print_short_summary(
+    stats: dict, timeframe: str, *, compound: bool = False
+) -> None:
     print()
-    print(f"=== Сводка TF={timeframe} (fixed ${POSITION_SIZE_USD:.0f}) ===")
+    mode = "compound 100%" if compound else f"fixed ${POSITION_SIZE_USD:.0f}"
+    print(f"=== Сводка TF={timeframe} ({mode}) ===")
     print(f"Сделок:         {stats['total']} (снайпер {stats['snipers']})")
     print(f"Winrate:        {stats['winrate']:.2f}%")
     print(f"Profit Factor:  {stats['profit_factor']:.3f}")
     print(f"Max Drawdown:   ${stats['max_drawdown_usd']:.2f}")
     print(f"Общая прибыль:  ${stats['net_pnl']:.2f}")
+    if compound:
+        print(f"Старт → финиш:  ${stats['initial']:.2f} → ${stats['final']:.2f}")
     print(f"Средняя сделка: ${stats['avg_pnl']:.2f}")
 
 
@@ -783,6 +825,8 @@ def run_backtest(
     position_size: float = POSITION_SIZE_USD,
     entry_delay_bars: int = 0,
     limit_entry: bool = False,
+    compound: bool = False,
+    position_pct: float = 1.0,
 ) -> BacktestStats:
     if timeframe not in TF_CONFIG:
         raise ValueError(f"tf must be one of {list(TF_CONFIG)}")
@@ -804,19 +848,25 @@ def run_backtest(
             position_size=position_size,
             entry_delay_bars=entry_delay_bars,
             limit_entry=limit_entry,
+            compound=compound,
+            position_pct=position_pct,
         )
 
     print(
         f"[backtest] TF={timeframe} universe={universe} tag={tag or '—'} "
-        f"suffix={file_suffix or '—'} size=${position_size:.0f} "
+        f"suffix={file_suffix or '—'} "
+        f"{'compound '+str(int(position_pct*100))+'% equity=$'+format(initial,'.0f') if compound else 'size=$'+format(position_size,'.0f')} "
         f"entry_delay={entry_delay_bars} limit_entry={limit_entry} "
         f"монет={len(pairs)} max_hold={max_hold} higher={higher or '—'} data={DATA_DIR}"
     )
     all_trades: list[Trade] = []
-    cum_pnl = initial
+    equity = initial
     done = 0
 
     for i, (symbol, path) in enumerate(pairs, 1):
+        if compound and equity <= 0:
+            print(f"[stop] депозит обнулён на {symbol}")
+            break
         df_sig = load_ohlcv_csv(path, min_bars=min_bars, max_hold=max_hold)
         if df_sig is None:
             print(f"[{i}/{len(pairs)}] skip {symbol}")
@@ -830,10 +880,10 @@ def run_backtest(
                 load_ohlcv_csv(hpath, min_bars=20, max_hold=1) if hpath.exists() else None
             )
 
-        trades, cum_pnl = run_symbol_backtest(
+        trades, equity = run_symbol_backtest(
             df_sig,
             symbol,
-            cum_pnl,
+            equity,
             signal_tf=timeframe,
             dfs_htf=dfs_htf,
             max_hold=max_hold,
@@ -842,24 +892,27 @@ def run_backtest(
             position_size=position_size,
             entry_delay_bars=entry_delay_bars,
             limit_entry=limit_entry,
+            compound=compound,
+            position_pct=position_pct,
         )
         all_trades.extend(trades)
         done += 1
+        label = "equity" if compound else "PnL"
         if progress_every > 0 and (done % progress_every == 0 or i == len(pairs)):
             print(
                 f"[progress] {done}/{len(pairs)} монет | last={symbol} "
-                f"+{len(trades)} | PnL=${cum_pnl:.2f} | trades_total={len(all_trades)}"
+                f"+{len(trades)} | {label}=${equity:.2f} | trades_total={len(all_trades)}"
             )
         else:
             print(
                 f"[{i}/{len(pairs)}] {symbol} bars={len(df_sig)} "
-                f"+{len(trades)} → PnL=${cum_pnl:.2f}"
+                f"+{len(trades)} → {label}=${equity:.2f}"
             )
 
     return BacktestStats(
         trades=all_trades,
         initial_deposit=initial,
-        final_deposit=cum_pnl if pairs else initial,
+        final_deposit=equity if pairs else initial,
         top_n=top_n,
         timeframe=timeframe,
         max_hold_bars=max_hold,
@@ -869,6 +922,8 @@ def run_backtest(
         position_size=position_size,
         entry_delay_bars=entry_delay_bars,
         limit_entry=limit_entry,
+        compound=compound,
+        position_pct=position_pct,
     )
 
 
@@ -889,17 +944,21 @@ def save_results(stats_obj: BacktestStats) -> dict:
         position_size=stats_obj.position_size,
         entry_delay_bars=stats_obj.entry_delay_bars,
         limit_entry=stats_obj.limit_entry,
+        compound=stats_obj.compound,
+        position_pct=stats_obj.position_pct,
     )
     if (
         stats_obj.tag
         or stats_obj.universe != "seed"
         or stats_obj.entry_delay_bars
         or stats_obj.limit_entry
+        or stats_obj.compound
     ):
         header = (
             f"universe={stats_obj.universe} tag={stats_obj.tag or '—'} "
             f"suffix={stats_obj.file_suffix or '—'} top_n={stats_obj.top_n} "
-            f"position=${stats_obj.position_size:.0f} "
+            f"compound={stats_obj.compound} position_pct={stats_obj.position_pct} "
+            f"deposit=${stats_obj.initial_deposit:.0f} "
             f"entry_delay={stats_obj.entry_delay_bars} "
             f"limit_entry={stats_obj.limit_entry}\n"
         )
@@ -909,7 +968,7 @@ def save_results(stats_obj: BacktestStats) -> dict:
     )
     txt_path.write_text(report, encoding="utf-8")
     print(report)
-    print_short_summary(overall, stats_obj.timeframe)
+    print_short_summary(overall, stats_obj.timeframe, compound=stats_obj.compound)
     print(f"[ok] отчёт: {txt_path}")
 
     if trades:
@@ -951,7 +1010,24 @@ if __name__ == "__main__":
         "--position-size",
         type=float,
         default=POSITION_SIZE_USD,
-        help="фикс. размер позиции в USD (default: 200)",
+        help="фикс. размер позиции в USD (default: 200); игнор при --compound",
+    )
+    parser.add_argument(
+        "--deposit",
+        type=float,
+        default=None,
+        help="стартовый депозит (для --compound, default 100)",
+    )
+    parser.add_argument(
+        "--compound",
+        action="store_true",
+        help="сложный %: размер сделки = %% текущего депозита",
+    )
+    parser.add_argument(
+        "--position-pct",
+        type=float,
+        default=1.0,
+        help="доля депозита в сделку при --compound (1.0 = 100%)",
     )
     parser.add_argument(
         "--universe",
@@ -988,15 +1064,19 @@ if __name__ == "__main__":
     )
     args = parser.parse_args()
 
+    if args.compound:
+        initial = float(args.deposit) if args.deposit is not None else 100.0
+    else:
+        initial = float(args.deposit) if args.deposit is not None else 0.0
     print(
         f"=== Backtest SMS + Breakout | TF={args.tf} universe={args.universe} "
-        f"size=${args.position_size:.0f} entry_delay={args.entry_delay} "
-        f"limit_entry={args.limit_entry} ==="
+        f"{'compound '+str(int(args.position_pct*100))+'% $'+format(initial,'.0f') if args.compound else 'size=$'+format(args.position_size,'.0f')} "
+        f"entry_delay={args.entry_delay} limit_entry={args.limit_entry} ==="
     )
     result = run_backtest(
         timeframe=args.tf,
         top_n=args.top,
-        initial=0.0,
+        initial=initial,
         universe=args.universe,
         tag=args.tag,
         progress_every=args.progress_every,
@@ -1004,5 +1084,7 @@ if __name__ == "__main__":
         position_size=args.position_size,
         entry_delay_bars=args.entry_delay,
         limit_entry=args.limit_entry,
+        compound=args.compound,
+        position_pct=args.position_pct,
     )
     save_results(result)
