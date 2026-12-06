@@ -111,6 +111,8 @@ class BacktestStats:
     limit_entry: bool = False
     compound: bool = False
     position_pct: float = 1.0
+    pivot_left: int = PIVOT_LEFT
+    pivot_right: int = PIVOT_RIGHT
 
 
 def results_paths(
@@ -710,6 +712,8 @@ def format_report(
     limit_entry: bool = False,
     compound: bool = False,
     position_pct: float = 1.0,
+    pivot_left: int = PIVOT_LEFT,
+    pivot_right: int = PIVOT_RIGHT,
 ) -> str:
     higher = ", ".join(TF_CONFIG[timeframe]["higher"]) or "—"
     fee_pct = FEE_RATE_ROUNDTRIP * 100.0
@@ -727,7 +731,7 @@ def format_report(
     if compound:
         mode_title = "COMPOUND"
         size_line = (
-            f"Pivot L/R = {PIVOT_LEFT}/{PIVOT_RIGHT} | "
+            f"Pivot L/R = {pivot_left}/{pivot_right} | "
             f"compound {position_pct*100:.0f}% equity | "
             f"fee RT = {fee_pct:.2f}% | slip = {slip_pct:.2f}% | "
             f"max hold = {max_hold} bars | top = {top_n}"
@@ -744,7 +748,7 @@ def format_report(
     else:
         mode_title = "FIXED SIZE"
         size_line = (
-            f"Pivot L/R = {PIVOT_LEFT}/{PIVOT_RIGHT} | position = ${position_size:.0f} | "
+            f"Pivot L/R = {pivot_left}/{pivot_right} | position = ${position_size:.0f} | "
             f"fee RT = {fee_pct:.2f}% | slip = {slip_pct:.2f}% | "
             f"max hold = {max_hold} bars | top = {top_n}"
         )
@@ -827,6 +831,8 @@ def run_backtest(
     limit_entry: bool = False,
     compound: bool = False,
     position_pct: float = 1.0,
+    pivot_left: int | None = None,
+    pivot_right: int | None = None,
 ) -> BacktestStats:
     if timeframe not in TF_CONFIG:
         raise ValueError(f"tf must be one of {list(TF_CONFIG)}")
@@ -835,6 +841,8 @@ def run_backtest(
     min_bars = int(cfg["min_bars"])
     tol = cfg["tol"]
     higher = tuple(cfg["higher"])
+    left = bs.normalize_pivot_left(PIVOT_LEFT if pivot_left is None else pivot_left)
+    right = bs.normalize_pivot_right(PIVOT_RIGHT if pivot_right is None else pivot_right)
 
     pairs = select_symbols(timeframe, top_n, universe=universe)
     if not pairs:
@@ -850,11 +858,13 @@ def run_backtest(
             limit_entry=limit_entry,
             compound=compound,
             position_pct=position_pct,
+            pivot_left=left,
+            pivot_right=right,
         )
 
     print(
         f"[backtest] TF={timeframe} universe={universe} tag={tag or '—'} "
-        f"suffix={file_suffix or '—'} "
+        f"suffix={file_suffix or '—'} pivot={left}/{right} "
         f"{'compound '+str(int(position_pct*100))+'% equity=$'+format(initial,'.0f') if compound else 'size=$'+format(position_size,'.0f')} "
         f"entry_delay={entry_delay_bars} limit_entry={limit_entry} "
         f"монет={len(pairs)} max_hold={max_hold} higher={higher or '—'} data={DATA_DIR}"
@@ -889,6 +899,8 @@ def run_backtest(
             max_hold=max_hold,
             min_bars=min_bars,
             tol=tol,
+            left=left,
+            right=right,
             position_size=position_size,
             entry_delay_bars=entry_delay_bars,
             limit_entry=limit_entry,
@@ -924,6 +936,8 @@ def run_backtest(
         limit_entry=limit_entry,
         compound=compound,
         position_pct=position_pct,
+        pivot_left=left,
+        pivot_right=right,
     )
 
 
@@ -946,6 +960,8 @@ def save_results(stats_obj: BacktestStats) -> dict:
         limit_entry=stats_obj.limit_entry,
         compound=stats_obj.compound,
         position_pct=stats_obj.position_pct,
+        pivot_left=stats_obj.pivot_left,
+        pivot_right=stats_obj.pivot_right,
     )
     if (
         stats_obj.tag
@@ -959,6 +975,7 @@ def save_results(stats_obj: BacktestStats) -> dict:
             f"suffix={stats_obj.file_suffix or '—'} top_n={stats_obj.top_n} "
             f"compound={stats_obj.compound} position_pct={stats_obj.position_pct} "
             f"deposit=${stats_obj.initial_deposit:.0f} "
+            f"pivot={stats_obj.pivot_left}/{stats_obj.pivot_right} "
             f"entry_delay={stats_obj.entry_delay_bars} "
             f"limit_entry={stats_obj.limit_entry}\n"
         )
@@ -1062,6 +1079,8 @@ if __name__ == "__main__":
         action="store_true",
         help="после алерта вход только лимитом по Entry бота (без маркета)",
     )
+    parser.add_argument("--pivot-left", type=int, default=None, help="Pivot Left (default 6)")
+    parser.add_argument("--pivot-right", type=int, default=None, help="Pivot Right (0 = без ожидания)")
     args = parser.parse_args()
 
     if args.compound:
@@ -1071,7 +1090,8 @@ if __name__ == "__main__":
     print(
         f"=== Backtest SMS + Breakout | TF={args.tf} universe={args.universe} "
         f"{'compound '+str(int(args.position_pct*100))+'% $'+format(initial,'.0f') if args.compound else 'size=$'+format(args.position_size,'.0f')} "
-        f"entry_delay={args.entry_delay} limit_entry={args.limit_entry} ==="
+        f"pivot_right={args.pivot_right} entry_delay={args.entry_delay} "
+        f"limit_entry={args.limit_entry} ==="
     )
     result = run_backtest(
         timeframe=args.tf,
@@ -1086,5 +1106,7 @@ if __name__ == "__main__":
         limit_entry=args.limit_entry,
         compound=args.compound,
         position_pct=args.position_pct,
+        pivot_left=args.pivot_left,
+        pivot_right=args.pivot_right,
     )
     save_results(result)
