@@ -6,7 +6,7 @@ import html
 import os
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -1034,9 +1034,30 @@ def send_telegram_alert(signal: dict) -> bool:
         return False
 
 
+def seconds_until_next_hourly_candle(
+    now: datetime | None = None,
+    buffer_seconds: int = 60,
+) -> float:
+    """
+    Сколько секунд спать до следующего часа + buffer_seconds
+    (запас, чтобы биржа успела закрыть 1h-свечу).
+    Отрицательное/нулевое время → следующий час; минимум 1 сек.
+    """
+    if now is None:
+        now = datetime.now()
+    # если сейчас 09:35 → цель 10:00, затем + buffer
+    target = (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+    target += timedelta(seconds=buffer_seconds)
+    sleep_seconds = (target - now).total_seconds()
+    if sleep_seconds <= 0:
+        target += timedelta(hours=1)
+        sleep_seconds = (target - now).total_seconds()
+    return max(float(sleep_seconds), 1.0)
+
+
 if __name__ == "__main__":
     print("=== BingX бот: SMS + Breakout, снайпер / обычный ===")
-    print(f"TF: 1h/4h/1d | RPS: {GLOBAL_RPS_LIMIT} | интервал: 1 ч\n")
+    print(f"TF: 1h/4h/1d | RPS: {GLOBAL_RPS_LIMIT} | умный сон до :00+60с\n")
 
     while True:
         try:
@@ -1044,5 +1065,10 @@ if __name__ == "__main__":
         except Exception as exc:
             print(f"[ошибка] цикл сканирования: {exc}")
 
-        print("\nОжидание 1 ч до следующей 1h-свечи...")
-        time.sleep(60 * 60)
+        try:
+            sleep_seconds = seconds_until_next_hourly_candle()
+            print(f"\nОжидание {sleep_seconds:.0f} сек до следующей часовой свечи...")
+            time.sleep(sleep_seconds)
+        except Exception as exc:
+            print(f"[ошибка] умный сон: {exc}; пауза 60 сек")
+            time.sleep(60)

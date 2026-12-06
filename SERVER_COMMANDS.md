@@ -1,0 +1,205 @@
+# Команды для сервера (sms-bot)
+
+Сервер: `root@195.133.2.184`  
+Проект: `/root/sms`  
+Сервис: `sms-bot`
+
+---
+
+## Подключение с Windows
+
+```powershell
+ssh root@195.133.2.184
+```
+
+Выход с сервера:
+
+```bash
+exit
+```
+
+---
+
+## Бот (systemd)
+
+```bash
+# статус
+systemctl status sms-bot --no-pager
+
+# запуск
+systemctl start sms-bot
+
+# стоп
+systemctl stop sms-bot
+
+# перезапуск
+systemctl restart sms-bot
+
+# автозапуск вкл/выкл
+systemctl enable sms-bot
+systemctl disable sms-bot
+
+# работает ли
+systemctl is-active sms-bot
+```
+
+---
+
+## Логи
+
+```bash
+# лог в реальном времени (выход: Ctrl+C)
+journalctl -u sms-bot -f
+
+# последние 100 строк
+journalctl -u sms-bot -n 100 --no-pager
+
+# логи за сегодня
+journalctl -u sms-bot --since today --no-pager
+
+# логи за последний час
+journalctl -u sms-bot --since "1 hour ago" --no-pager
+```
+
+---
+
+## Папка проекта
+
+```bash
+cd /root/sms
+ls -la
+ls data | head
+```
+
+---
+
+## Обновление кода с GitHub
+
+```bash
+systemctl stop sms-bot
+cd /root/sms
+git pull
+source .venv/bin/activate
+pip install -r requirements.txt
+systemctl start sms-bot
+systemctl status sms-bot --no-pager
+```
+
+---
+
+## .env (токен Telegram)
+
+```bash
+# посмотреть (осторожно — секрет)
+cat /root/sms/.env
+
+# изменить
+apt install -y nano   # если nano нет
+nano /root/sms/.env
+# или без nano:
+# python3 -c "print(open('/root/sms/.env').read())"
+```
+
+После правки `.env`:
+
+```bash
+systemctl restart sms-bot
+```
+
+---
+
+## Ручной запуск (для теста)
+
+Сначала останови сервис, иначе будет два процесса:
+
+```bash
+systemctl stop sms-bot
+cd /root/sms
+source .venv/bin/activate
+python bingx_scanner.py
+```
+
+Стоп теста: `Ctrl+C`, потом снова:
+
+```bash
+systemctl start sms-bot
+```
+
+---
+
+## Python / зависимости
+
+```bash
+cd /root/sms
+source .venv/bin/activate
+pip list
+pip install -r requirements.txt
+deactivate
+```
+
+---
+
+## Система сервера
+
+```bash
+# диск
+df -h
+
+# память
+free -h
+
+# нагрузка
+uptime
+htop          # если установлен: apt install -y htop
+
+# обновление Ubuntu
+export DEBIAN_FRONTEND=noninteractive
+apt update
+apt -y upgrade
+```
+
+---
+
+## Сеть
+
+```bash
+# свой IP сервера
+hostname -I
+
+# проверка интернета
+ping -c 3 8.8.8.8
+curl -I https://api.telegram.org
+```
+
+---
+
+## Если бот упал
+
+```bash
+systemctl status sms-bot --no-pager
+journalctl -u sms-bot -n 80 --no-pager
+systemctl restart sms-bot
+```
+
+---
+
+## Переустановка сервиса (если сломался unit)
+
+```bash
+python3 -c "open('/etc/systemd/system/sms-bot.service','w').write('[Unit]\nDescription=BingX SMS Breakout Bot\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nType=simple\nUser=root\nWorkingDirectory=/root/sms\nExecStart=/root/sms/.venv/bin/python /root/sms/bingx_scanner.py\nRestart=always\nRestartSec=15\nEnvironment=PYTHONUNBUFFERED=1\n\n[Install]\nWantedBy=multi-user.target\n'); print('OK')"
+systemctl daemon-reload
+systemctl enable --now sms-bot
+systemctl status sms-bot --no-pager
+```
+
+---
+
+## Кратко на каждый день
+
+| Задача | Команда |
+|--------|---------|
+| Зайти | `ssh root@195.133.2.184` |
+| Логи | `journalctl -u sms-bot -f` |
+| Рестарт | `systemctl restart sms-bot` |
+| Обновить код | `stop` → `git pull` → `pip install` → `start` |
+| Выйти | `exit` |
