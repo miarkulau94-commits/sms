@@ -43,7 +43,7 @@ BOOTSTRAP_DAYS = {
 GLOBAL_RPS_LIMIT = 10
 SCAN_INTERVAL = 60 * 60  # 1 час
 CONFIRM_TTL_SEC = 60
-DEFAULT_PIVOT_LEFT = 6
+DEFAULT_PIVOT_LEFT = 10
 DEFAULT_PIVOT_RIGHT = 1
 PIVOT_LEFT_MIN, PIVOT_LEFT_MAX = 1, 20
 PIVOT_RIGHT_MIN, PIVOT_RIGHT_MAX = 1, 10
@@ -1326,7 +1326,7 @@ BOT_MENU_COMMANDS: list[dict[str, str]] = [
     {"command": "mode_1h4h", "description": "⏱ Поиск на 1h + 4h (снайпер SMS)"},
     {"command": "mode_4h1d", "description": "⏱ Поиск на 4h + 1d вместе"},
     {"command": "mode_all", "description": "⏱ Поиск на всех ТФ: 1h+4h+1d"},
-    {"command": "pivots", "description": "📐 Пивоты Left/Right (дефолт 6/1)"},
+    {"command": "pivots", "description": "📐 Пивоты Left/Right (дефолт 10/1)"},
     {"command": "help", "description": "❓ Справка по командам и подтверждению"},
 ]
 
@@ -1526,7 +1526,7 @@ def _help_text() -> str:
         "По умолчанию алерты: <b>только снайперский SMS</b> на выбранных ТФ.\n\n"
         "<b>Пивоты</b>\n"
         "📐 /pivots — мастер Left → Right\n"
-        "   или сразу: <code>/pivots 6 1</code> (дефолт бота)\n\n"
+        "   или сразу: <code>/pivots 10 1</code> (дефолт бота)\n\n"
         "⚠️ Смена настроек — только после «✅ Подтвердить» (60 сек).\n"
         "💾 CSV 1h/4h/1d качаются всегда; в меню меняется поиск и пивоты."
     )
@@ -1640,7 +1640,7 @@ def handle_telegram_message(msg: dict) -> None:
 
     if cmd == "/pivots":
         parts = text.split()
-        # /pivots 6 1 — сразу к подтверждению
+        # /pivots 10 1 — сразу к подтверждению
         if len(parts) >= 3:
             left = normalize_pivot_left(parts[1])
             right = normalize_pivot_right(parts[2])

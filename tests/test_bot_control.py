@@ -51,7 +51,7 @@ def test_load_settings_default_when_missing(tmp_path, monkeypatch):
     got = bs.load_bot_settings()
     assert got["paused"] is False
     assert got["signal_tfs"] == ["1h", "4h"]
-    assert got["pivot_left"] == 6
+    assert got["pivot_left"] == 10
     assert got["pivot_right"] == 1
     assert got["sniper_sms_only"] is True
 
@@ -75,14 +75,14 @@ def test_save_settings_normalizes_invalid_tfs(tmp_path, monkeypatch):
     saved = bs.save_bot_settings({"paused": 1, "signal_tfs": ["bad", "1d"]})
     assert saved["paused"] is True
     assert saved["signal_tfs"] == ["1d"]
-    assert saved["pivot_left"] == 6
+    assert saved["pivot_left"] == 10
     assert saved["pivot_right"] == 1
 
 
 def test_normalize_pivot_clamps():
     assert bs.normalize_pivot_left(0) == 1
     assert bs.normalize_pivot_left(99) == 20
-    assert bs.normalize_pivot_left("x") == 6
+    assert bs.normalize_pivot_left("x") == 10
     assert bs.normalize_pivot_right(0) == 1
     assert bs.normalize_pivot_right(99) == 10
     assert bs.normalize_pivot_right(None) == 1
@@ -98,7 +98,7 @@ def test_load_old_settings_without_pivots_gets_defaults(tmp_path, monkeypatch):
     monkeypatch.setattr(bs, "SETTINGS_PATH", path)
     got = bs.load_bot_settings()
     assert got["signal_tfs"] == ["4h"]
-    assert got["pivot_left"] == 6
+    assert got["pivot_left"] == 10
     assert got["pivot_right"] == 1
 
 
@@ -309,7 +309,7 @@ def test_bot_menu_commands_list():
         "pivots",
         "help",
     ]
-    assert bs.DEFAULT_PIVOT_LEFT == 6
+    assert bs.DEFAULT_PIVOT_LEFT == 10
     assert bs.DEFAULT_PIVOT_RIGHT == 1
     for item in bs.BOT_MENU_COMMANDS:
         assert 3 <= len(item["description"]) <= 256
@@ -327,7 +327,7 @@ def test_bot_menu_descriptions_have_hints():
     assert "1h" in by_cmd["mode_1h4h"] and "4h" in by_cmd["mode_1h4h"]
     assert "4h" in by_cmd["mode_4h1d"] and "1d" in by_cmd["mode_4h1d"]
     assert "1h" in by_cmd["mode_all"]
-    assert "6/1" in by_cmd["pivots"] or "6 / 1" in by_cmd["pivots"]
+    assert "10/1" in by_cmd["pivots"] or "10 / 1" in by_cmd["pivots"]
     assert "Справка" in by_cmd["help"]
     # чужих команд в меню быть не должно
     assert not {"long", "trap", "fundneg", "fundpos", "set", "reset"} & set(by_cmd)

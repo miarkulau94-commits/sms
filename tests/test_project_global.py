@@ -110,11 +110,11 @@ def test_constants_defined():
     assert "1h" in bs.TIMEFRAME_MS
     assert bs.GLOBAL_RPS_LIMIT > 0
     assert bs.BOOTSTRAP_DAYS["1h"] > 0
-    assert bs.DEFAULT_PIVOT_LEFT == 6
+    assert bs.DEFAULT_PIVOT_LEFT == 10
     assert bs.DEFAULT_PIVOT_RIGHT == 1
     assert bs.DEFAULT_BOT_SETTINGS["signal_tfs"] == ["1h", "4h"]
     assert bs.DEFAULT_BOT_SETTINGS["sniper_sms_only"] is True
-    assert bs.DEFAULT_BOT_SETTINGS["pivot_left"] == 6
+    assert bs.DEFAULT_BOT_SETTINGS["pivot_left"] == 10
     assert "pivots" in {c["command"] for c in bs.BOT_MENU_COMMANDS}
 
 

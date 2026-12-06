@@ -100,10 +100,10 @@ def test_history_modules_api_exists():
     assert callable(test_history.main)
 
 
-def test_default_pivots_are_6_and_1():
-    assert bs.DEFAULT_PIVOT_LEFT == 6
+def test_default_pivots_are_10_and_1():
+    assert bs.DEFAULT_PIVOT_LEFT == 10
     assert bs.DEFAULT_PIVOT_RIGHT == 1
-    assert bs._default_settings()["pivot_left"] == 6
+    assert bs._default_settings()["pivot_left"] == 10
     assert bs._default_settings()["pivot_right"] == 1
     for name in (
         "find_pivots",
@@ -113,14 +113,14 @@ def test_default_pivots_are_6_and_1():
         "find_breaker_signals",
     ):
         params = inspect.signature(getattr(bs, name)).parameters
-        assert params["left"].default == 6, name
+        assert params["left"].default == 10, name
         assert params["right"].default == 1, name
 
 
 def test_find_pivots_default_args_need_enough_bars():
-    # L=6 R=1 → нужно минимум 8 баров; короткий df → пусто
-    df = make_ohlcv(n=7)
-    highs, lows = bs.find_pivots(df)  # defaults 6/1
+    # L=10 R=1 → нужно минимум 12 баров; короткий df → пусто
+    df = make_ohlcv(n=11)
+    highs, lows = bs.find_pivots(df)  # defaults 10/1
     assert highs == [] and lows == []
     df2 = make_ohlcv(n=40)
     h, l = bs.find_pivots(df2)

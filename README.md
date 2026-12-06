@@ -37,7 +37,7 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 | ▶️ `/resume` | снять паузу |
 | ⏱ `/mode_1h` `/mode_4h` `/mode_1d` | ТФ поиска + подсказка снайпера |
 | ⏱ `/mode_4h1d` `/mode_all` | комбинированные ТФ |
-| 📐 `/pivots` | Pivot Left/Right (дефолт **6/1**) |
+| 📐 `/pivots` | Pivot Left/Right (дефолт **10/1**) |
 | ❓ `/help` | справка |
 
 Настройки: `data/bot_settings.json` (не в git):
@@ -45,9 +45,10 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 ```json
 {
   "paused": false,
-  "signal_tfs": ["1h"],
-  "pivot_left": 6,
-  "pivot_right": 1
+  "signal_tfs": ["1h", "4h"],
+  "pivot_left": 10,
+  "pivot_right": 1,
+  "sniper_sms_only": true
 }
 ```
 
