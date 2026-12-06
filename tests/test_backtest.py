@@ -103,19 +103,61 @@ def test_summarize_winrate_and_pf(bt):
     assert abs(s["profit_factor"] - 2.0) < 1e-9
 
 
-def test_symbol_from_1h_path(bt):
-    p = Path("BTC_USDT_USDT_1h.csv")
-    assert bt.symbol_from_1h_path(p) == "BTC/USDT:USDT"
+def test_symbol_from_tf_path(bt):
+    assert bt.symbol_from_tf_path(Path("BTC_USDT_USDT_1h.csv"), "1h") == "BTC/USDT:USDT"
+    assert bt.symbol_from_tf_path(Path("ETH_USDT_USDT_4h.csv"), "4h") == "ETH/USDT:USDT"
+    assert bt.symbol_from_tf_path(Path("SOL_USDT_USDT_1d.csv"), "1d") == "SOL/USDT:USDT"
+
+
+def test_tf_config_and_results_paths(bt):
+    assert set(bt.TF_CONFIG) == {"1h", "4h", "1d"}
+    assert bt.TF_CONFIG["4h"]["higher"] == ("1d",)
+    assert bt.TF_CONFIG["1h"]["higher"] == ("4h", "1d")
+    assert bt.TF_CONFIG["1d"]["higher"] == ()
+    assert bt.TF_CONFIG["4h"]["max_hold_bars"] == 18
+    assert bt.TF_CONFIG["1d"]["max_hold_bars"] == 10
+    p4, c4 = bt.results_paths("4h")
+    assert p4.name == "backtest_results_4h.txt"
+    assert c4.name == "backtest_trades_4h.csv"
+    p1, _ = bt.results_paths("1h")
+    assert p1.name == "backtest_results.txt"
+
+
+def test_enrich_sniper_calls_bot_logic(bt, monkeypatch):
+    import bingx_scanner as bs
+
+    sig = {"timestamp": pd.Timestamp("2024-01-10", tz="UTC"), "direction": "bullish"}
+    monkeypatch.setattr(bt, "trend_asof", lambda *a, **k: "bullish")
+    called = []
+
+    def fake_sniper(signal_tf, direction, t1h, t4h, t1d):
+        called.append(signal_tf)
+        return signal_tf == "4h" and t1d == "bullish"
+
+    monkeypatch.setattr(bs, "is_sniper_signal", fake_sniper)
+    assert bt.enrich_sniper(sig, "4h", {"1d": None}, 6, 1, 30) is True
+    assert called == ["4h"]
 
 
 def test_collect_signals_runs_on_synthetic(bt):
     df = make_ohlcv(n=120, seed=7)
-    sigs = bt.collect_signals(df, "TEST/USDT:USDT", left=2, right=2)
+    sigs = bt.collect_signals(df, "TEST/USDT:USDT", left=2, right=2, min_bars=40)
     assert isinstance(sigs, list)
 
 
 def test_run_symbol_backtest_returns_equity(bt):
     df = make_ohlcv(n=120, seed=9)
-    trades, equity = bt.run_symbol_backtest(df, "T/USDT:USDT", deposit=100.0, left=2, right=2)
+    trades, equity = bt.run_symbol_backtest(
+        df,
+        "T/USDT:USDT",
+        deposit=100.0,
+        signal_tf="1h",
+        dfs_htf={},
+        max_hold=24,
+        min_bars=40,
+        tol=pd.Timedelta(hours=2),
+        left=2,
+        right=2,
+    )
     assert isinstance(trades, list)
     assert equity > 0

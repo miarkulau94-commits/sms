@@ -1,0 +1,43 @@
+============================================================
+BACKTEST SMS + Breakout | TF=4h
+Pivot L/R = 6/1 | risk = 2% | max hold = 18 bars | top = 3
+Сигнал: 4h | старшие тренды (снайпер): 1d
+============================================================
+
+--- Общая статистика ---
+Сделок:           13 (снайпер: 0)
+Прибыльных:       5
+Убыточных:        8
+В ноль:           0
+Winrate:          38.46%
+
+--- Финансы ---
+Старт:            $100.00
+Финиш:            $95.67
+Net PnL:          $-4.33
+Profit Factor:    0.723
+Max Drawdown:     7.76%
+
+--- SMS ---
+Сделок: 13 | WR 38.46% | Net $-4.33 | PF 0.723
+
+--- Breakout ---
+Сделок: 0 | WR 0.00% | Net $0.00 | PF 0.000
+
+--- Сделки ---
+time                   tf  type      dir      snip  symbol                        pnl res     
+2026-11-11 16:00:00    4h  SMS       bearish  N     ETH/USDT:USDT              2.7488 win     
+2026-11-16 12:00:00    4h  SMS       bullish  N     BTC/USDT:USDT             -2.0000 loss    
+2026-11-16 12:00:00    4h  SMS       bullish  N     ETH/USDT:USDT             -2.0069 loss    
+2026-11-16 12:00:00    4h  SMS       bullish  N     SOL/USDT:USDT              2.5847 win     
+2026-11-19 12:00:00    4h  SMS       bearish  N     SOL/USDT:USDT              1.2659 win     
+2026-11-24 00:00:00    4h  SMS       bullish  N     BTC/USDT:USDT             -1.9600 loss    
+2026-11-24 00:00:00    4h  SMS       bullish  N     ETH/USDT:USDT             -1.9668 loss    
+2026-11-25 16:00:00    4h  SMS       bearish  N     ETH/USDT:USDT             -1.9275 loss    
+2026-11-25 16:00:00    4h  SMS       bearish  N     SOL/USDT:USDT             -1.9524 loss    
+2026-11-27 12:00:00    4h  SMS       bullish  N     BTC/USDT:USDT             -1.9208 loss    
+2026-11-27 12:00:00    4h  SMS       bullish  N     ETH/USDT:USDT             -1.8889 loss    
+2026-11-29 16:00:00    4h  SMS       bearish  N     BTC/USDT:USDT              3.4792 win     
+2026-11-30 20:00:00    4h  SMS       bullish  N     ETH/USDT:USDT              1.2140 win     
+
+============================================================
