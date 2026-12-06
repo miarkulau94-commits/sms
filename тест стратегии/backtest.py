@@ -108,6 +108,7 @@ class BacktestStats:
     file_suffix: str | None = None
     position_size: float = POSITION_SIZE_USD
     entry_delay_bars: int = 0
+    limit_entry: bool = False
 
 
 def results_paths(
@@ -444,6 +445,51 @@ def path_invalidated_before_entry(
     return None
 
 
+def find_limit_fill(
+    df: pd.DataFrame,
+    alert_idx: int,
+    direction: str,
+    limit_price: float,
+    stop: float,
+    tp: float,
+    max_wait: int,
+) -> int | None:
+    """
+    После алерта — только лимитный вход по цене сигнала бота.
+
+    Long: fill если low <= limit (и стоп ещё не убил сценарий до касания).
+    Short: fill если high >= limit.
+    Если за max_wait лимит не взяли / цена ушла в TP без fill — None.
+    """
+    n = len(df)
+    end = min(n, alert_idx + max(1, max_wait))
+    for i in range(alert_idx, end):
+        hi = float(df.iloc[i]["high"])
+        lo = float(df.iloc[i]["low"])
+        if direction == "bullish":
+            # стоп ниже лимита: касание стопа на баре без fill возможно при гэпе
+            touched_limit = lo <= limit_price
+            hit_stop = lo <= stop
+            hit_tp = hi >= tp
+            if hit_stop and not touched_limit:
+                return None
+            if hit_tp and not touched_limit:
+                return None
+            if touched_limit:
+                return i
+        else:
+            touched_limit = hi >= limit_price
+            hit_stop = hi >= stop
+            hit_tp = lo <= tp
+            if hit_stop and not touched_limit:
+                return None
+            if hit_tp and not touched_limit:
+                return None
+            if touched_limit:
+                return i
+    return None
+
+
 def run_symbol_backtest(
     df_signal: pd.DataFrame,
     symbol: str,
@@ -457,11 +503,12 @@ def run_symbol_backtest(
     right: int = PIVOT_RIGHT,
     position_size: float = POSITION_SIZE_USD,
     entry_delay_bars: int = 0,
+    limit_entry: bool = False,
 ) -> tuple[list[Trade], float]:
     """
-    entry_delay_bars: алерт «приходит» через N свечей после SMS/Breakout.
+    entry_delay_bars: алерт через N свечей после SMS/Breakout.
+    limit_entry: после алерта вход ТОЛЬКО лимитом по Entry бота (без маркета).
     Entry/Stop/TP всегда из сигнала бота; до алерта в сделку не входим.
-    Если за delay уже задели SL/TP — сделку пропускаем.
     """
     signals = collect_signals(df_signal, symbol, left=left, right=right, min_bars=min_bars)
     trades: list[Trade] = []
@@ -476,11 +523,11 @@ def run_symbol_backtest(
         if idx is None or idx < min_bars:
             continue
 
-        # j = свеча SMS; алерт на j+delay → тогда входим по уровням бота
-        entry_idx = idx + delay
-        if entry_idx >= len(df_signal):
+        # j = свеча SMS; алерт на j+delay
+        alert_idx = idx + delay
+        if alert_idx >= len(df_signal):
             continue
-        if entry_idx <= busy_until:
+        if alert_idx <= busy_until:
             continue
 
         # уровни строго как в Telegram-сигнале
@@ -491,28 +538,42 @@ def run_symbol_backtest(
 
         if delay > 0:
             why = path_invalidated_before_entry(
-                df_signal, idx, entry_idx, direction, stop, tp
+                df_signal, idx, alert_idx, direction, stop, tp
             )
             if why:
                 continue
 
-        entry = apply_entry_slippage(direction, raw_entry)
+        if limit_entry:
+            # условие: вход только лимитом и только после алерта
+            fill_idx = find_limit_fill(
+                df_signal,
+                alert_idx=alert_idx,
+                direction=direction,
+                limit_price=raw_entry,
+                stop=stop,
+                tp=tp,
+                max_wait=max_hold,
+            )
+            if fill_idx is None:
+                continue
+            entry_idx = fill_idx
+            entry = raw_entry  # лимит без рыночного slip
+        else:
+            entry_idx = alert_idx
+            entry = apply_entry_slippage(direction, raw_entry)
+
         qty = position_qty(entry, position_size)
         if qty <= 0:
             continue
 
         is_sniper = enrich_sniper(sig, signal_tf, dfs_all, left, right, min_bars)
-        # симуляция выхода только после момента «получили алерт»
         exit_price, exit_time, result, exit_idx = simulate_exit(
             df_signal, entry_idx, direction, entry, stop, tp, max_hold
         )
         pnl = pnl_for_trade(direction, entry, exit_price, position_size)
         cum_pnl += pnl
         busy_until = exit_idx
-        # entry_time = когда реально вошли (свеча алерта), не свеча SMS
-        entry_time = (
-            df_signal.iloc[entry_idx]["timestamp"] if delay > 0 else sig["timestamp"]
-        )
+        entry_time = df_signal.iloc[entry_idx]["timestamp"]
         trades.append(
             Trade(
                 symbol=symbol,
@@ -636,6 +697,7 @@ def format_report(
     max_hold: int,
     position_size: float = POSITION_SIZE_USD,
     entry_delay_bars: int = 0,
+    limit_entry: bool = False,
 ) -> str:
     higher = ", ".join(TF_CONFIG[timeframe]["higher"]) or "—"
     fee_pct = FEE_RATE_ROUNDTRIP * 100.0
@@ -645,6 +707,11 @@ def format_report(
         if entry_delay_bars > 0
         else "alert delay = 0 (вход сразу на свече сигнала)"
     )
+    entry_mode = (
+        "вход: ЛИМИТ по Entry бота только ПОСЛЕ алерта"
+        if limit_entry
+        else "вход: по цене сигнала (+slip) после алерта"
+    )
     lines = [
         "=" * 60,
         f"BACKTEST SMS + Breakout | TF={timeframe} | FIXED SIZE",
@@ -653,6 +720,7 @@ def format_report(
         f"max hold = {max_hold} bars | top = {top_n}",
         f"Сигнал: {timeframe} | старшие тренды (снайпер): {higher}",
         f"{delay_note}",
+        f"{entry_mode}",
         "=" * 60,
         "",
         "--- Общая статистика ---",
@@ -714,6 +782,7 @@ def run_backtest(
     file_suffix: str | None = None,
     position_size: float = POSITION_SIZE_USD,
     entry_delay_bars: int = 0,
+    limit_entry: bool = False,
 ) -> BacktestStats:
     if timeframe not in TF_CONFIG:
         raise ValueError(f"tf must be one of {list(TF_CONFIG)}")
@@ -734,12 +803,13 @@ def run_backtest(
             file_suffix=file_suffix,
             position_size=position_size,
             entry_delay_bars=entry_delay_bars,
+            limit_entry=limit_entry,
         )
 
     print(
         f"[backtest] TF={timeframe} universe={universe} tag={tag or '—'} "
         f"suffix={file_suffix or '—'} size=${position_size:.0f} "
-        f"entry_delay={entry_delay_bars} "
+        f"entry_delay={entry_delay_bars} limit_entry={limit_entry} "
         f"монет={len(pairs)} max_hold={max_hold} higher={higher or '—'} data={DATA_DIR}"
     )
     all_trades: list[Trade] = []
@@ -771,6 +841,7 @@ def run_backtest(
             tol=tol,
             position_size=position_size,
             entry_delay_bars=entry_delay_bars,
+            limit_entry=limit_entry,
         )
         all_trades.extend(trades)
         done += 1
@@ -797,6 +868,7 @@ def run_backtest(
         file_suffix=file_suffix,
         position_size=position_size,
         entry_delay_bars=entry_delay_bars,
+        limit_entry=limit_entry,
     )
 
 
@@ -816,13 +888,20 @@ def save_results(stats_obj: BacktestStats) -> dict:
         max_hold=stats_obj.max_hold_bars,
         position_size=stats_obj.position_size,
         entry_delay_bars=stats_obj.entry_delay_bars,
+        limit_entry=stats_obj.limit_entry,
     )
-    if stats_obj.tag or stats_obj.universe != "seed" or stats_obj.entry_delay_bars:
+    if (
+        stats_obj.tag
+        or stats_obj.universe != "seed"
+        or stats_obj.entry_delay_bars
+        or stats_obj.limit_entry
+    ):
         header = (
             f"universe={stats_obj.universe} tag={stats_obj.tag or '—'} "
             f"suffix={stats_obj.file_suffix or '—'} top_n={stats_obj.top_n} "
             f"position=${stats_obj.position_size:.0f} "
-            f"entry_delay={stats_obj.entry_delay_bars}\n"
+            f"entry_delay={stats_obj.entry_delay_bars} "
+            f"limit_entry={stats_obj.limit_entry}\n"
         )
         report = header + report
     txt_path, csv_path = results_paths(
@@ -902,11 +981,17 @@ if __name__ == "__main__":
         default=0,
         help="алерт через N свечей после SMS; Entry/SL/TP всё равно из бота",
     )
+    parser.add_argument(
+        "--limit-entry",
+        action="store_true",
+        help="после алерта вход только лимитом по Entry бота (без маркета)",
+    )
     args = parser.parse_args()
 
     print(
         f"=== Backtest SMS + Breakout | TF={args.tf} universe={args.universe} "
-        f"size=${args.position_size:.0f} entry_delay={args.entry_delay} ==="
+        f"size=${args.position_size:.0f} entry_delay={args.entry_delay} "
+        f"limit_entry={args.limit_entry} ==="
     )
     result = run_backtest(
         timeframe=args.tf,
@@ -918,5 +1003,6 @@ if __name__ == "__main__":
         file_suffix=args.file_suffix,
         position_size=args.position_size,
         entry_delay_bars=args.entry_delay,
+        limit_entry=args.limit_entry,
     )
     save_results(result)
