@@ -248,6 +248,28 @@ def test_bot_menu_commands_include_pivots_and_modes():
         "pivots",
         "help",
     } <= cmds
+    # визуальные подсказки в description
+    assert all(
+        any(ch in c["description"] for ch in "📊⏸▶️⏱📐❓")
+        for c in bs.BOT_MENU_COMMANDS
+    )
+
+
+def test_set_bot_menu_refreshes_scopes(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "tok")
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "100")
+    calls = []
+    monkeypatch.setattr(
+        bs,
+        "_tg_api",
+        lambda method, payload=None: calls.append((method, payload or {})) or {"ok": True},
+    )
+    assert bs.set_bot_menu_commands() is True
+    assert any(m == "deleteMyCommands" for m, _ in calls)
+    set_calls = [p for m, p in calls if m == "setMyCommands"]
+    assert any("scope" not in p for p in set_calls)
+    assert any(p.get("scope", {}).get("type") == "all_private_chats" for p in set_calls)
+    assert any(p.get("scope", {}).get("chat_id") == 100 for p in set_calls)
 
 
 def test_constants_cover_runtime_settings():

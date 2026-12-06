@@ -313,6 +313,22 @@ def test_bot_menu_commands_list():
         assert any(ch in item["description"] for ch in "📊⏸▶️⏱📐❓")
 
 
+def test_bot_menu_descriptions_have_hints():
+    by_cmd = {c["command"]: c["description"] for c in bs.BOT_MENU_COMMANDS}
+    assert "Статус" in by_cmd["status"] and "пивот" in by_cmd["status"].lower()
+    assert "Пауза" in by_cmd["pause"]
+    assert "Снять паузу" in by_cmd["resume"] or "сканир" in by_cmd["resume"].lower()
+    assert "снайпер" in by_cmd["mode_1h"].lower() and "4h" in by_cmd["mode_1h"]
+    assert "снайпер" in by_cmd["mode_4h"].lower() and "1d" in by_cmd["mode_4h"]
+    assert "без старшего" in by_cmd["mode_1d"].lower()
+    assert "4h" in by_cmd["mode_4h1d"] and "1d" in by_cmd["mode_4h1d"]
+    assert "1h" in by_cmd["mode_all"]
+    assert "6/1" in by_cmd["pivots"] or "6 / 1" in by_cmd["pivots"]
+    assert "Справка" in by_cmd["help"]
+    # чужих команд в меню быть не должно
+    assert not {"long", "trap", "fundneg", "fundpos", "set", "reset"} & set(by_cmd)
+
+
 def test_normalize_command_strips_bot_username():
     assert bs._normalize_command("/status@MyBingXBot") == "/status"
     assert bs._normalize_command("/mode_4h1d@bot extra") == "/mode_4h1d"
