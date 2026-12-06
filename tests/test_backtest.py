@@ -149,16 +149,19 @@ def test_path_invalidated_before_entry(bt):
 def test_find_limit_fill_long(bt):
     df = make_ohlcv(n=20, start_price=100.0, seed=2)
     df = df.copy()
-    # alert на 5; лимит 99 — касание на 7
+    # держим цену выше лимита 99 до бара 7
+    for i in range(5, 8):
+        df.loc[i, ["open", "high", "low", "close"]] = [101, 102, 100.5, 101]
     df.loc[7, ["open", "high", "low", "close"]] = [100, 100.5, 98.5, 99.2]
     fill = bt.find_limit_fill(
         df, alert_idx=5, direction="bullish", limit_price=99.0, stop=95.0, tp=110.0, max_wait=10
     )
     assert fill == 7
     # TP раньше лимита — пропускаем
-    df.loc[6, ["open", "high", "low", "close"]] = [100, 111, 100, 110]
+    df2 = df.copy()
+    df2.loc[6, ["open", "high", "low", "close"]] = [100, 111, 100, 110]
     miss = bt.find_limit_fill(
-        df, alert_idx=5, direction="bullish", limit_price=99.0, stop=95.0, tp=110.0, max_wait=10
+        df2, alert_idx=5, direction="bullish", limit_price=99.0, stop=95.0, tp=110.0, max_wait=10
     )
     assert miss is None
 
