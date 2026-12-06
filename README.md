@@ -162,11 +162,12 @@ pytest -q
 
 ```
 bingx_scanner.py                 # сканер, сигналы, Telegram-меню, сон, настройки
+тест стратегии/                  # отдельный бот для теста стратегий (в работе)
 indicators/SMS_Breakout_BingX.pine
 INDICATOR.md                     # инструкция по индикатору
 send_history.py
 test_history.py
-tests/                           # юнит-тесты
+tests/                           # юнит-тесты основного сканера
 DEPLOY.md
 SERVER_COMMANDS.md
 pytest.ini
