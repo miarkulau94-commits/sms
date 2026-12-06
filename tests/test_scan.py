@@ -89,3 +89,34 @@ def test_scan_incomplete_data_keeps_csv(monkeypatch):
     ):
         bs.scan_all_markets(ex)
     clean.assert_not_called()
+
+
+def test_scan_default_settings_uses_1h(monkeypatch):
+    monkeypatch.setattr(bs, "last_signal_time", {})
+    monkeypatch.setattr(bs, "paused_symbols", {})
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {"paused": False, "signal_tfs": ["1h"]},
+    )
+    df = make_ohlcv(n=60)
+    sig = {
+        "symbol": "BTC/USDT:USDT",
+        "signal_type": "SMS",
+        "direction": "bullish",
+        "entry": 1.0,
+        "stop": 0.9,
+        "tp": 1.1,
+        "timestamp": df["timestamp"].iloc[-1],
+        "volume": 1.0,
+    }
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=["BTC/USDT:USDT"]), patch(
+        "bingx_scanner.update_data", return_value=df
+    ), patch("bingx_scanner.find_sms_signals", return_value=[sig]) as sms, patch(
+        "bingx_scanner.find_breaker_signals", return_value=[]
+    ), patch("bingx_scanner.get_trend", return_value="bullish"), patch(
+        "bingx_scanner.send_telegram_alert", return_value=True
+    ) as send, patch("bingx_scanner.rate_limit_sleep"):
+        bs.scan_all_markets(MagicMock())
+    assert sms.call_count == 1
+    assert send.call_args[0][0]["timeframe"] == "1h"

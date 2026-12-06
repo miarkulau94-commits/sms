@@ -136,17 +136,22 @@ python bingx_scanner.py
 
 Ожидаемо в логе:
 
-- `=== BingX бот: SMS + Breakout...`
-- `[scan] старт, пар: ...`
+- `=== BingX бот: SMS + Breakout + Telegram-управление ===`
+- `[tg] меню команд обновлено` / поток управления
+- `[scan] старт, пар: ... поиск на ТФ: 1h, Pivot L=6 R=1`
 - обновление CSV / сканирование монет
-- после скана: `Ожидание N сек до следующей часовой свечи...` (умный сон до :00+60с)
+- после скана: `Ожидание N сек до следующей свечи (1h)...` (умный сон по выбранным ТФ +60с)
+
+В Telegram придёт сообщение «Бот запущен» и кнопка **Меню** слева внизу  
+(`/status` `/pause` `/resume` `/mode_*` `/pivots` `/help`).  
+Изменения — только после «✅ Подтвердить».
 
 Остановка: `Ctrl+C`.
 
 Если ошибка про Telegram — проверь `.env`.  
 Если ошибка сети/BingX — подожди и запусти снова.
 
-Папка `data/` создастся сама при первой загрузке свечей.
+Папка `data/` создастся сама (свечи + `bot_settings.json`).
 
 ---
 
@@ -234,6 +239,20 @@ systemctl status sms-bot
 
 ## 9. Обновление бота с GitHub
 
+Делай так каждый раз, когда на GitHub уже есть новый коммит (после `git push` с ПК).
+
+### 9.1. Подключись к серверу
+
+С Windows (PowerShell):
+
+```powershell
+ssh root@195.133.2.184
+```
+
+(подставь свой IP, если другой)
+
+### 9.2. Останови бота, подтяни код, обнови зависимости, запусти
+
 ```bash
 systemctl stop sms-bot
 cd /root/sms
@@ -241,14 +260,70 @@ git pull
 source .venv/bin/activate
 pip install -r requirements.txt
 systemctl start sms-bot
-systemctl status sms-bot
+systemctl status sms-bot --no-pager
 ```
 
-`.env` и папка `data/` при `git pull` не затираются (они в `.gitignore`).
+Ожидаемо в `status`: `active (running)`. Выход из status: `q`.
+
+### 9.3. Проверь логи
+
+```bash
+journalctl -u sms-bot -n 50 --no-pager
+```
+
+или в реальном времени:
+
+```bash
+journalctl -u sms-bot -f
+```
+
+Выход из follow: `Ctrl+C`, затем `exit` чтобы выйти с сервера.
+
+### Что не трогается при обновлении
+
+| Файл / папка | Сохраняется? |
+|--------------|--------------|
+| `.env` (токен Telegram) | да (в `.gitignore`) |
+| `data/` CSV свечей | да (в `.gitignore`) |
+| `data/bot_settings.json` (пауза, ТФ, пивоты) | да (внутри `data/`) |
+| код бота, тесты, docs | обновляются из GitHub |
+
+### Если `git pull` ругается на локальные правки
+
+На сервере не должно быть ручных правок кода. Если всё же есть:
+
+```bash
+systemctl stop sms-bot
+cd /root/sms
+git checkout -- bingx_scanner.py
+# или: git stash
+git pull
+systemctl start sms-bot
+```
+
+### Быстрый вариант (если зависимости не менялись)
+
+Когда в коммите только код/docs, без `requirements.txt`:
+
+```bash
+cd /root/sms && git pull && systemctl restart sms-bot
+systemctl status sms-bot --no-pager
+```
 
 ---
 
-## 10. Полезные проверки на сервере
+## 10. Telegram после деплоя
+
+1. Открой чат с ботом → кнопка **Меню** слева внизу.  
+2. `/status` — режим ТФ, Pivot L/R, пауза.  
+3. `/pivots` — мастер Left→Right→подтверждение (дефолт 6/1).  
+4. `/pause` / `/resume` — без `systemctl` (процесс жив).  
+
+Если пункта «Меню» нет — перезапусти бота и открой чат заново (кэш Telegram).
+
+---
+
+## 11. Полезные проверки на сервере
 
 ```bash
 # место на диске
@@ -260,13 +335,14 @@ free -h
 # бот запущен?
 systemctl is-active sms-bot
 
-# есть ли data/
+# есть ли data/ и настройки
 ls /root/sms/data | head
+cat /root/sms/data/bot_settings.json
 ```
 
 ---
 
-## 11. Безопасность (кратко)
+## 12. Безопасность (кратко)
 
 1. Смени пароль root, если выдан временный: `passwd`
 2. По возможности вход по SSH-ключу, пароль отключить позже.
@@ -284,13 +360,15 @@ ufw status
 
 ---
 
-## 12. Частые проблемы
+## 13. Частые проблемы
 
 | Симптом | Что сделать |
 |--------|-------------|
 | `Unit sms-bot.service not found` | Проверь путь файла, затем `daemon-reload` |
 | `active (failed)` | `journalctl -u sms-bot -n 50` — смотри ошибку |
 | Нет алертов в Telegram | Проверь `.env`, токен, chat_id |
+| Нет кнопки «Меню» | `systemctl restart sms-bot`, открой чат заново |
+| `git pull` overwritten by merge | `git checkout -- bingx_scanner.py` затем `git pull` |
 | Долго качает CSV | Нормально на первом прогоне (много пар) |
 | `git: command not found` | `apt install -y git` |
 | Нет `.venv` | Заново шаги 4 |
@@ -307,5 +385,6 @@ ufw status
 6. Ручной тест: `python bingx_scanner.py`
 7. systemd: enable + start
 8. `journalctl -u sms-bot -f`
+9. В Telegram: **Меню** → `/status` (пивоты 6/1, ТФ поиска)
 
-Готово: бот крутится на сервере и шлёт сигналы в Telegram.
+Готово: бот крутится на сервере, шлёт сигналы и управляется из Telegram.

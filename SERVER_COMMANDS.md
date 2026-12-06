@@ -75,6 +75,8 @@ ls data | head
 
 ## Обновление кода с GitHub
 
+Полная инструкция: раздел 9 в `DEPLOY.md`.
+
 ```bash
 systemctl stop sms-bot
 cd /root/sms
@@ -83,6 +85,22 @@ source .venv/bin/activate
 pip install -r requirements.txt
 systemctl start sms-bot
 systemctl status sms-bot --no-pager
+```
+
+Если менялся только код (без `requirements.txt`):
+
+```bash
+cd /root/sms && git pull && systemctl restart sms-bot
+```
+
+Если `git pull` ругается на локальные правки:
+
+```bash
+systemctl stop sms-bot
+cd /root/sms
+git checkout -- bingx_scanner.py
+git pull
+systemctl start sms-bot
 ```
 
 ---
@@ -190,6 +208,21 @@ python3 -c "open('/etc/systemd/system/sms-bot.service','w').write('[Unit]\nDescr
 systemctl daemon-reload
 systemctl enable --now sms-bot
 systemctl status sms-bot --no-pager
+```
+
+---
+
+## Telegram (меню слева внизу)
+
+Команды: `/status` `/pause` `/resume` `/mode_*` `/pivots` `/help`.  
+Любое изменение — только после **✅ Подтвердить**.  
+Пауза из Telegram не требует `systemctl stop`.  
+Пивоты по умолчанию: **Left=6 Right=1** (`/pivots` или `/pivots 6 1`).
+
+Настройки на диске:
+
+```bash
+cat /root/sms/data/bot_settings.json
 ```
 
 ---

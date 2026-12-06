@@ -1,0 +1,869 @@
+"""Юнит-тесты: настройки, снайпер по ТФ, сон, Telegram-управление с подтверждением."""
+
+from __future__ import annotations
+
+import json
+import threading
+from datetime import datetime
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+import bingx_scanner as bs
+from tests.conftest import make_ohlcv
+
+
+# ---------------------------------------------------------------------------
+# normalize / settings
+# ---------------------------------------------------------------------------
+
+def test_normalize_signal_tfs_order_and_default():
+    assert bs.normalize_signal_tfs(["1d", "1h", "4h"]) == ["1h", "4h", "1d"]
+    assert bs.normalize_signal_tfs(["nope"]) == ["1h"]
+    assert bs.normalize_signal_tfs(None) == ["1h"]
+    assert bs.normalize_signal_tfs([]) == ["1h"]
+    assert bs.normalize_signal_tfs(("4h",)) == ["4h"]
+
+
+def test_normalize_dedupes_and_ignores_junk():
+    assert bs.normalize_signal_tfs(["1h", "1h", "xyz", "4h"]) == ["1h", "4h"]
+
+
+def test_settings_roundtrip(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(bs, "SETTINGS_PATH", tmp_path / "bot_settings.json")
+    saved = bs.save_bot_settings(
+        {"paused": True, "signal_tfs": ["4h", "1d"], "pivot_left": 8, "pivot_right": 2}
+    )
+    assert saved["paused"] is True
+    assert saved["signal_tfs"] == ["4h", "1d"]
+    assert saved["pivot_left"] == 8
+    assert saved["pivot_right"] == 2
+    loaded = bs.load_bot_settings()
+    assert loaded == saved
+    raw = json.loads((tmp_path / "bot_settings.json").read_text(encoding="utf-8"))
+    assert raw["signal_tfs"] == ["4h", "1d"]
+
+
+def test_load_settings_default_when_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(bs, "SETTINGS_PATH", tmp_path / "missing.json")
+    got = bs.load_bot_settings()
+    assert got["paused"] is False
+    assert got["signal_tfs"] == ["1h"]
+    assert got["pivot_left"] == 6
+    assert got["pivot_right"] == 1
+
+
+def test_load_settings_corrupt_json_returns_default(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    path = tmp_path / "bot_settings.json"
+    path.write_text("{not-json", encoding="utf-8")
+    monkeypatch.setattr(bs, "SETTINGS_PATH", path)
+    got = bs.load_bot_settings()
+    assert got["signal_tfs"] == ["1h"]
+    assert got["paused"] is False
+    assert got["pivot_left"] == bs.DEFAULT_PIVOT_LEFT
+    assert got["pivot_right"] == bs.DEFAULT_PIVOT_RIGHT
+
+
+def test_save_settings_normalizes_invalid_tfs(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(bs, "SETTINGS_PATH", tmp_path / "bot_settings.json")
+    saved = bs.save_bot_settings({"paused": 1, "signal_tfs": ["bad", "1d"]})
+    assert saved["paused"] is True
+    assert saved["signal_tfs"] == ["1d"]
+    assert saved["pivot_left"] == 6
+    assert saved["pivot_right"] == 1
+
+
+def test_normalize_pivot_clamps():
+    assert bs.normalize_pivot_left(0) == 1
+    assert bs.normalize_pivot_left(99) == 20
+    assert bs.normalize_pivot_left("x") == 6
+    assert bs.normalize_pivot_right(0) == 1
+    assert bs.normalize_pivot_right(99) == 10
+    assert bs.normalize_pivot_right(None) == 1
+
+
+def test_load_old_settings_without_pivots_gets_defaults(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    path = tmp_path / "bot_settings.json"
+    path.write_text(
+        json.dumps({"paused": False, "signal_tfs": ["4h"]}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bs, "SETTINGS_PATH", path)
+    got = bs.load_bot_settings()
+    assert got["signal_tfs"] == ["4h"]
+    assert got["pivot_left"] == 6
+    assert got["pivot_right"] == 1
+
+
+# ---------------------------------------------------------------------------
+# sniper
+# ---------------------------------------------------------------------------
+
+def test_is_sniper_1h_needs_4h_and_1d():
+    assert bs.is_sniper_signal("1h", "bullish", "bearish", "bullish", "bullish") is True
+    assert bs.is_sniper_signal("1h", "bullish", "bullish", "bullish", "bearish") is False
+    assert bs.is_sniper_signal("1h", "bullish", "bullish", "neutral", "bullish") is False
+
+
+def test_is_sniper_4h_needs_1d_only():
+    assert bs.is_sniper_signal("4h", "bearish", "bullish", "bullish", "bearish") is True
+    assert bs.is_sniper_signal("4h", "bearish", "bearish", "bearish", "bullish") is False
+    assert bs.is_sniper_signal("4h", "bullish", "neutral", "neutral", "bullish") is True
+
+
+def test_is_sniper_1d_always_ordinary():
+    assert bs.is_sniper_signal("1d", "bullish", "bullish", "bullish", "bullish") is False
+
+
+def test_is_sniper_case_insensitive():
+    assert bs.is_sniper_signal("1h", "BULLISH", "x", "Bullish", "bullish") is True
+    assert bs.is_sniper_signal("4h", "BEARISH", "x", "x", "Bearish") is True
+
+
+def test_is_sniper_unknown_tf_false():
+    assert bs.is_sniper_signal("2h", "bullish", "bullish", "bullish", "bullish") is False
+
+
+# ---------------------------------------------------------------------------
+# floor / sleep
+# ---------------------------------------------------------------------------
+
+def test_floor_to_tf():
+    dt = datetime(2026, 12, 6, 9, 35, 12, 500)
+    assert bs._floor_to_tf(dt, "1h") == datetime(2026, 12, 6, 9, 0, 0)
+    assert bs._floor_to_tf(dt, "4h") == datetime(2026, 12, 6, 8, 0, 0)
+    assert bs._floor_to_tf(dt, "1d") == datetime(2026, 12, 6, 0, 0, 0)
+
+
+def test_floor_to_tf_unknown_raises():
+    with pytest.raises(ValueError):
+        bs._floor_to_tf(datetime(2026, 1, 1), "2h")
+
+
+def test_sleep_4h_from_mid_slot():
+    now = datetime(2026, 12, 6, 9, 35, 0)
+    got = bs.seconds_until_next_tf_candle("4h", now=now, buffer_seconds=60)
+    expected = (datetime(2026, 12, 6, 12, 1, 0) - now).total_seconds()
+    assert abs(got - expected) < 1e-6
+
+
+def test_sleep_4h_on_boundary():
+    now = datetime(2026, 12, 6, 12, 0, 0)
+    got = bs.seconds_until_next_tf_candle("4h", now=now, buffer_seconds=60)
+    expected = (datetime(2026, 12, 6, 16, 1, 0) - now).total_seconds()
+    assert abs(got - expected) < 1e-6
+
+
+def test_sleep_1d_to_next_midnight_plus_buffer():
+    now = datetime(2026, 12, 6, 15, 0, 0)
+    got = bs.seconds_until_next_tf_candle("1d", now=now, buffer_seconds=60)
+    expected = (datetime(2026, 12, 7, 0, 1, 0) - now).total_seconds()
+    assert abs(got - expected) < 1e-6
+
+
+def test_sleep_1d_near_midnight():
+    now = datetime(2026, 12, 6, 23, 50, 0)
+    got = bs.seconds_until_next_tf_candle("1d", now=now, buffer_seconds=60)
+    expected = (datetime(2026, 12, 7, 0, 1, 0) - now).total_seconds()
+    assert abs(got - expected) < 1e-6
+
+
+def test_sleep_selected_picks_soonest():
+    now = datetime(2026, 12, 6, 9, 35, 0)
+    got = bs.seconds_until_next_selected_candles(["1h", "4h"], now=now, buffer_seconds=60)
+    only_1h = bs.seconds_until_next_tf_candle("1h", now=now, buffer_seconds=60)
+    assert abs(got - only_1h) < 1e-6
+
+
+def test_sleep_selected_only_4h():
+    now = datetime(2026, 12, 6, 9, 35, 0)
+    got = bs.seconds_until_next_selected_candles(["4h"], now=now, buffer_seconds=60)
+    only_4h = bs.seconds_until_next_tf_candle("4h", now=now, buffer_seconds=60)
+    assert abs(got - only_4h) < 1e-6
+
+
+def test_sleep_selected_none_defaults_1h():
+    now = datetime(2026, 12, 6, 9, 35, 0)
+    got = bs.seconds_until_next_selected_candles([], now=now, buffer_seconds=60)
+    expect = bs.seconds_until_next_tf_candle("1h", now=now, buffer_seconds=60)
+    assert abs(got - expect) < 1e-6
+
+
+def test_hourly_wrapper_matches_tf():
+    now = datetime(2026, 12, 6, 9, 59, 0)
+    a = bs.seconds_until_next_hourly_candle(now=now, buffer_seconds=60)
+    b = bs.seconds_until_next_tf_candle("1h", now=now, buffer_seconds=60)
+    assert abs(a - b) < 1e-6
+
+
+def test_sleep_unknown_tf_raises():
+    with pytest.raises(ValueError):
+        bs.seconds_until_next_tf_candle("2h", now=datetime(2026, 1, 1))
+
+
+def test_sleep_never_below_one_second():
+    now = datetime(2026, 12, 6, 10, 0, 0)
+    got = bs.seconds_until_next_tf_candle("1h", now=now, buffer_seconds=-4000)
+    assert got >= 1.0
+
+
+# ---------------------------------------------------------------------------
+# wake / interruptible sleep
+# ---------------------------------------------------------------------------
+
+def test_request_wake_sets_event():
+    bs._wake_event.clear()
+    bs.request_wake()
+    assert bs._wake_event.is_set()
+
+
+def test_interruptible_sleep_wakes_early():
+    t0 = bs.time.time()
+
+    def late_wake():
+        bs.time.sleep(0.15)
+        bs.request_wake()
+
+    threading.Thread(target=late_wake, daemon=True).start()
+    bs.interruptible_sleep(5.0, chunk=0.05)
+    assert bs.time.time() - t0 < 2.0
+
+
+def test_interruptible_sleep_full_duration_when_no_wake():
+    t0 = bs.time.time()
+    bs._wake_event.clear()
+    bs.interruptible_sleep(0.25, chunk=0.05)
+    assert bs.time.time() - t0 >= 0.2
+
+
+# ---------------------------------------------------------------------------
+# apply confirmed actions
+# ---------------------------------------------------------------------------
+
+def test_apply_pause_resume_mode_pivots(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(bs, "SETTINGS_PATH", tmp_path / "bot_settings.json")
+    wakes = []
+    monkeypatch.setattr(bs, "request_wake", lambda: wakes.append(1))
+
+    msg = bs._apply_confirmed_action("pause", {})
+    assert "паузе" in msg.lower() or "⏸" in msg
+    assert bs.load_bot_settings()["paused"] is True
+    assert wakes
+
+    msg = bs._apply_confirmed_action("resume", {})
+    assert bs.load_bot_settings()["paused"] is False
+
+    msg = bs._apply_confirmed_action("mode", {"tfs": ["4h", "1d"]})
+    assert "4h" in msg and "1d" in msg
+    assert bs.load_bot_settings()["signal_tfs"] == ["4h", "1d"]
+
+    msg = bs._apply_confirmed_action("pivots", {"left": 8, "right": 2})
+    assert "8" in msg and "2" in msg
+    assert bs.load_bot_settings()["pivot_left"] == 8
+    assert bs.load_bot_settings()["pivot_right"] == 2
+
+    assert "Неизвестное" in bs._apply_confirmed_action("nope", {})
+
+
+# ---------------------------------------------------------------------------
+# Telegram helpers / keyboards
+# ---------------------------------------------------------------------------
+
+def test_authorized_chat():
+    with patch.object(bs, "TELEGRAM_CHAT_ID", "99"):
+        assert bs._authorized_chat("99") is True
+        assert bs._authorized_chat(99) is True
+        assert bs._authorized_chat("1") is False
+
+
+def test_keyboards_structure():
+    assert bs._remove_reply_keyboard() == {"remove_keyboard": True}
+    conf = bs._confirm_keyboard("abc")
+    assert conf["inline_keyboard"][0][0]["callback_data"] == "yes:abc"
+    assert conf["inline_keyboard"][0][1]["callback_data"] == "no:abc"
+    modes = bs._mode_pick_keyboard()
+    cbs = [b["callback_data"] for row in modes["inline_keyboard"] for b in row]
+    assert "pick:1h" in cbs and "pick:4h1d" in cbs and "pick:all" in cbs
+
+
+def test_bot_menu_commands_list():
+    names = [c["command"] for c in bs.BOT_MENU_COMMANDS]
+    assert names == [
+        "status",
+        "pause",
+        "resume",
+        "mode_1h",
+        "mode_4h",
+        "mode_1d",
+        "mode_4h1d",
+        "mode_all",
+        "pivots",
+        "help",
+    ]
+    assert bs.DEFAULT_PIVOT_LEFT == 6
+    assert bs.DEFAULT_PIVOT_RIGHT == 1
+
+
+def test_normalize_command_strips_bot_username():
+    assert bs._normalize_command("/status@MyBingXBot") == "/status"
+    assert bs._normalize_command("/mode_4h1d@bot extra") == "/mode_4h1d"
+    assert bs._normalize_command("Hello") == "hello"
+
+
+def test_set_bot_menu_commands(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "tok")
+    called = []
+
+    def fake_api(method, payload=None):
+        called.append((method, payload))
+        return {"ok": True}
+
+    monkeypatch.setattr(bs, "_tg_api", fake_api)
+    assert bs.set_bot_menu_commands() is True
+    assert called[0][0] == "setMyCommands"
+    assert called[0][1]["commands"] == bs.BOT_MENU_COMMANDS
+
+
+def test_status_and_help_text(monkeypatch):
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {"paused": True, "signal_tfs": ["4h"], "pivot_left": 6, "pivot_right": 1},
+    )
+    monkeypatch.setattr(bs, "seconds_until_next_selected_candles", lambda *_a, **_k: 120.0)
+    st = bs._settings_status_text()
+    assert "паузе" in st.lower() or "⏸" in st
+    assert "4h" in st
+    assert "Left=<b>6</b>" in st and "Right=<b>1</b>" in st
+    help_t = bs._help_text()
+    assert "/pause" in help_t and "подтвержд" in help_t.lower()
+    assert "/pivots" in help_t
+
+
+def test_new_confirm_token_expires_old(monkeypatch):
+    monkeypatch.setattr(bs, "_pending_confirm", {
+        "old": {"action": "pause", "payload": {}, "expires": bs.time.time() - 10},
+    })
+    tok = bs._new_confirm_token("resume", {})
+    assert "old" not in bs._pending_confirm
+    assert tok in bs._pending_confirm
+    assert bs._pending_confirm[tok]["action"] == "resume"
+
+
+def test_tg_api_missing_token(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "")
+    assert bs._tg_api("getMe") is None
+    monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "ТВОЙ_ТОКЕН")
+    assert bs._tg_api("getMe") is None
+
+
+def test_tg_api_ok(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "tok")
+    resp = MagicMock()
+    resp.ok = True
+    resp.json.return_value = {"ok": True, "result": []}
+    with patch("bingx_scanner.requests.post", return_value=resp) as post:
+        data = bs._tg_api("getUpdates", {"timeout": 1})
+    assert data["ok"] is True
+    assert "getUpdates" in post.call_args.args[0]
+
+
+def test_tg_api_http_error(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "tok")
+    resp = MagicMock()
+    resp.ok = False
+    resp.status_code = 500
+    resp.text = "err"
+    with patch("bingx_scanner.requests.post", return_value=resp):
+        assert bs._tg_api("getUpdates") is None
+
+
+# ---------------------------------------------------------------------------
+# Telegram message / callback handlers
+# ---------------------------------------------------------------------------
+
+def test_messages_status_help_unknown(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "42")
+    sent = []
+    monkeypatch.setattr(bs, "_tg_send", lambda *a, **k: sent.append(a[1] if len(a) > 1 else a))
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {"paused": False, "signal_tfs": ["1h"]},
+    )
+    monkeypatch.setattr(bs, "seconds_until_next_selected_candles", lambda *_a, **_k: 60.0)
+
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/status"})
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/help"})
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "foobar"})
+    assert len(sent) == 3
+    assert "Статус" in sent[0] or "статус" in sent[0].lower()
+    assert "Управление" in sent[1] or "/pause" in sent[1]
+    assert "Не понял" in sent[2]
+
+
+def test_menu_mode_commands_ask_confirm(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setattr(bs, "_pending_confirm", {})
+    asked = []
+
+    def capture(chat_id, action, title, payload=None):
+        asked.append((action, payload))
+
+    monkeypatch.setattr(bs, "_ask_confirm", capture)
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/pause@MyBingXBot"})
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/resume"})
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/mode_4h1d"})
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/pivots 8 2"})
+    assert asked[0][0] == "pause"
+    assert asked[1][0] == "resume"
+    assert asked[2] == ("mode", {"tfs": ["4h", "1d"]})
+    assert asked[3] == ("pivots", {"left": 8, "right": 2})
+
+
+def test_pivots_wizard_left_then_right(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setattr(bs, "_pending_confirm", {})
+    monkeypatch.setattr(bs, "_pivot_draft", {})
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {"paused": False, "signal_tfs": ["1h"], "pivot_left": 6, "pivot_right": 1},
+    )
+    monkeypatch.setattr(bs, "_tg_send", lambda *a, **k: None)
+    monkeypatch.setattr(bs, "_tg_edit", lambda *a, **k: None)
+    monkeypatch.setattr(bs, "_tg_answer_callback", lambda *a, **k: None)
+    asked = []
+    monkeypatch.setattr(
+        bs,
+        "_ask_confirm",
+        lambda chat_id, action, title, payload=None: asked.append((action, payload)),
+    )
+
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/pivots"})
+    bs.handle_telegram_callback(
+        {
+            "id": "1",
+            "data": "pl:8",
+            "message": {"chat": {"id": "42"}, "message_id": 1},
+        }
+    )
+    assert bs._pivot_draft["42"]["left"] == 8
+    bs.handle_telegram_callback(
+        {
+            "id": "2",
+            "data": "pr:2",
+            "message": {"chat": {"id": "42"}, "message_id": 1},
+        }
+    )
+    assert asked == [("pivots", {"left": 8, "right": 2})]
+    assert "42" not in bs._pivot_draft
+
+
+def test_ask_confirm_and_yes_applies_pause(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setattr(bs, "_pending_confirm", {})
+    monkeypatch.setattr(bs, "_tg_send", lambda *a, **k: None)
+    monkeypatch.setattr(bs, "_tg_edit", lambda *a, **k: None)
+    monkeypatch.setattr(bs, "_tg_answer_callback", lambda *a, **k: None)
+    monkeypatch.setattr(bs, "save_bot_settings", lambda s: s)
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {"paused": False, "signal_tfs": ["1h"]},
+    )
+    wakes = []
+    monkeypatch.setattr(bs, "request_wake", lambda: wakes.append(1))
+
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/pause"})
+    token = next(iter(bs._pending_confirm))
+    bs.handle_telegram_callback(
+        {
+            "id": "cq1",
+            "data": f"yes:{token}",
+            "message": {"chat": {"id": "42"}, "message_id": 7},
+        }
+    )
+    assert wakes == [1]
+    assert token not in bs._pending_confirm
+
+
+def test_callback_no_cancels(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setattr(
+        bs,
+        "_pending_confirm",
+        {"tok": {"action": "pause", "payload": {}, "expires": bs.time.time() + 30}},
+    )
+    edited = []
+    monkeypatch.setattr(bs, "_tg_edit", lambda *a, **k: edited.append(a))
+    monkeypatch.setattr(bs, "_tg_answer_callback", lambda *a, **k: None)
+    bs.handle_telegram_callback(
+        {
+            "id": "cq",
+            "data": "no:tok",
+            "message": {"chat": {"id": "42"}, "message_id": 1},
+        }
+    )
+    assert "tok" not in bs._pending_confirm
+    assert edited and "Отменено" in str(edited[0][2])
+
+
+def test_callback_expired_confirm(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setattr(
+        bs,
+        "_pending_confirm",
+        {"tok": {"action": "pause", "payload": {}, "expires": bs.time.time() - 1}},
+    )
+    edited = []
+    monkeypatch.setattr(bs, "_tg_edit", lambda *a, **k: edited.append(a))
+    monkeypatch.setattr(bs, "_tg_answer_callback", lambda *a, **k: None)
+    bs.handle_telegram_callback(
+        {
+            "id": "cq",
+            "data": "yes:tok",
+            "message": {"chat": {"id": "42"}, "message_id": 1},
+        }
+    )
+    assert edited and "устарело" in str(edited[0][2]).lower()
+
+
+def test_mode_pick_then_confirm(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "7")
+    monkeypatch.setattr(bs, "_pending_confirm", {})
+    saved = []
+    monkeypatch.setattr(bs, "_tg_send", lambda *a, **k: None)
+    monkeypatch.setattr(bs, "_tg_edit", lambda *a, **k: None)
+    monkeypatch.setattr(bs, "_tg_answer_callback", lambda *a, **k: None)
+    monkeypatch.setattr(bs, "save_bot_settings", lambda s: saved.append(s) or s)
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {"paused": False, "signal_tfs": ["1h"]},
+    )
+    monkeypatch.setattr(bs, "request_wake", lambda: None)
+
+    bs.handle_telegram_callback(
+        {
+            "id": "1",
+            "data": "pick:4h1d",
+            "message": {"chat": {"id": "7"}, "message_id": 2},
+        }
+    )
+    token = next(iter(bs._pending_confirm))
+    assert bs._pending_confirm[token]["payload"]["tfs"] == ["4h", "1d"]
+
+    bs.handle_telegram_callback(
+        {
+            "id": "2",
+            "data": f"yes:{token}",
+            "message": {"chat": {"id": "7"}, "message_id": 3},
+        }
+    )
+    assert saved and saved[-1]["signal_tfs"] == ["4h", "1d"]
+
+
+def test_mode_pick_all_and_cancel(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "7")
+    monkeypatch.setattr(bs, "_pending_confirm", {})
+    monkeypatch.setattr(bs, "_tg_send", lambda *a, **k: None)
+    monkeypatch.setattr(bs, "_tg_answer_callback", lambda *a, **k: None)
+    edited = []
+    monkeypatch.setattr(bs, "_tg_edit", lambda *a, **k: edited.append(a))
+
+    bs.handle_telegram_callback(
+        {
+            "id": "1",
+            "data": "pick:all",
+            "message": {"chat": {"id": "7"}, "message_id": 2},
+        }
+    )
+    assert bs._pending_confirm
+    assert next(iter(bs._pending_confirm.values()))["payload"]["tfs"] == ["1h", "4h", "1d"]
+
+    bs.handle_telegram_callback(
+        {
+            "id": "2",
+            "data": "pick:cancel",
+            "message": {"chat": {"id": "7"}, "message_id": 9},
+        }
+    )
+    assert edited and "отменён" in str(edited[-1][2]).lower()
+
+
+def test_unauthorized_ignored(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "1")
+    with patch("bingx_scanner._tg_send") as send:
+        bs.handle_telegram_message({"chat": {"id": "999"}, "text": "/pause"})
+    send.assert_not_called()
+
+
+def test_unauthorized_callback(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "1")
+    answers = []
+    monkeypatch.setattr(bs, "_tg_answer_callback", lambda *a, **k: answers.append(a))
+    bs.handle_telegram_callback(
+        {
+            "id": "cq",
+            "data": "pick:1h",
+            "message": {"chat": {"id": "999"}, "message_id": 1},
+        }
+    )
+    assert answers and "Нет доступа" in str(answers[0])
+
+
+def test_process_telegram_updates_routes(monkeypatch):
+    msgs = []
+    cbs = []
+    monkeypatch.setattr(bs, "handle_telegram_message", lambda m: msgs.append(m))
+    monkeypatch.setattr(bs, "handle_telegram_callback", lambda c: cbs.append(c))
+    bs.process_telegram_updates(
+        [
+            {"message": {"text": "/status"}},
+            {"callback_query": {"data": "pick:1h"}},
+        ]
+    )
+    assert len(msgs) == 1 and len(cbs) == 1
+
+
+def test_telegram_control_loop_one_iteration(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "tok")
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "1")
+    monkeypatch.setattr(bs, "_tg_offset", None)
+    stop = threading.Event()
+    calls = {"n": 0}
+
+    def fake_api(method, payload=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return {
+                "ok": True,
+                "result": [{"update_id": 10, "message": {"text": "x", "chat": {"id": "1"}}}],
+            }
+        stop.set()
+        return {"ok": True, "result": []}
+
+    processed = []
+    monkeypatch.setattr(bs, "_tg_api", fake_api)
+    monkeypatch.setattr(bs, "process_telegram_updates", lambda u: processed.append(u))
+    bs.telegram_control_loop(stop_event=stop)
+    assert processed and processed[0][0]["update_id"] == 10
+    assert bs._tg_offset == 11
+
+
+# ---------------------------------------------------------------------------
+# scan: pause / multi-TF
+# ---------------------------------------------------------------------------
+
+def test_scan_skips_when_paused(monkeypatch):
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {"paused": True, "signal_tfs": ["1h"]},
+    )
+    with patch("bingx_scanner.get_all_usdt_futures") as get_syms:
+        bs.scan_all_markets(MagicMock())
+    get_syms.assert_not_called()
+
+
+def test_scan_searches_selected_4h_only(monkeypatch):
+    monkeypatch.setattr(bs, "last_signal_time", {})
+    monkeypatch.setattr(bs, "paused_symbols", {})
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {
+            "paused": False,
+            "signal_tfs": ["4h"],
+            "pivot_left": 6,
+            "pivot_right": 1,
+        },
+    )
+    df = make_ohlcv(n=60)
+    sig = {
+        "symbol": "BTC/USDT:USDT",
+        "signal_type": "SMS",
+        "direction": "bullish",
+        "entry": 1.0,
+        "stop": 0.9,
+        "tp": 1.1,
+        "timestamp": df["timestamp"].iloc[-1],
+        "volume": 1.0,
+    }
+
+    def fake_sms(df_arg, symbol="", **_k):
+        return [dict(sig)]
+
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=["BTC/USDT:USDT"]), patch(
+        "bingx_scanner.update_data", return_value=df
+    ), patch("bingx_scanner.find_sms_signals", side_effect=fake_sms) as sms, patch(
+        "bingx_scanner.find_breaker_signals", return_value=[]
+    ), patch("bingx_scanner.get_trend", return_value="bullish"), patch(
+        "bingx_scanner.send_telegram_alert", return_value=True
+    ) as send, patch("bingx_scanner.rate_limit_sleep"):
+        bs.scan_all_markets(MagicMock())
+
+    assert sms.call_count == 1  # только 4h
+    assert sms.call_args.kwargs["left"] == 6
+    assert sms.call_args.kwargs["right"] == 1
+    sent = send.call_args[0][0]
+    assert sent["timeframe"] == "4h"
+    assert sent["is_sniper"] is True  # 4h sniper = match 1d (bullish)
+    assert sent["pivot_left"] == 6 and sent["pivot_right"] == 1
+
+
+def test_scan_uses_custom_pivots(monkeypatch):
+    monkeypatch.setattr(bs, "last_signal_time", {})
+    monkeypatch.setattr(bs, "paused_symbols", {})
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {
+            "paused": False,
+            "signal_tfs": ["1h"],
+            "pivot_left": 8,
+            "pivot_right": 2,
+        },
+    )
+    df = make_ohlcv(n=60)
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=["BTC/USDT:USDT"]), patch(
+        "bingx_scanner.update_data", return_value=df
+    ), patch("bingx_scanner.find_sms_signals", return_value=[]) as sms, patch(
+        "bingx_scanner.find_breaker_signals", return_value=[]
+    ) as brk, patch("bingx_scanner.get_trend", return_value="neutral") as trend, patch(
+        "bingx_scanner.rate_limit_sleep"
+    ):
+        bs.scan_all_markets(MagicMock())
+    assert sms.call_args.kwargs["left"] == 8
+    assert sms.call_args.kwargs["right"] == 2
+    assert brk.call_args.kwargs["left"] == 8
+    assert trend.call_args.kwargs["left"] == 8
+    assert trend.call_args.kwargs["right"] == 2
+
+
+def test_scan_1h_sniper_false_when_4h_mismatch(monkeypatch):
+    monkeypatch.setattr(bs, "last_signal_time", {})
+    monkeypatch.setattr(bs, "paused_symbols", {})
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {"paused": False, "signal_tfs": ["1h"]},
+    )
+    df = make_ohlcv(n=60)
+    sig = {
+        "symbol": "BTC/USDT:USDT",
+        "signal_type": "SMS",
+        "direction": "bullish",
+        "entry": 1.0,
+        "stop": 0.9,
+        "tp": 1.1,
+        "timestamp": df["timestamp"].iloc[-1],
+        "volume": 1.0,
+    }
+    trends = iter(["bullish", "bearish", "bullish"])  # 1h, 4h, 1d
+
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=["BTC/USDT:USDT"]), patch(
+        "bingx_scanner.update_data", return_value=df
+    ), patch("bingx_scanner.find_sms_signals", return_value=[sig]), patch(
+        "bingx_scanner.find_breaker_signals", return_value=[]
+    ), patch("bingx_scanner.get_trend", side_effect=lambda *_a, **_k: next(trends)), patch(
+        "bingx_scanner.send_telegram_alert", return_value=True
+    ) as send, patch("bingx_scanner.rate_limit_sleep"):
+        bs.scan_all_markets(MagicMock())
+
+    assert send.call_args[0][0]["is_sniper"] is False
+    assert send.call_args[0][0]["timeframe"] == "1h"
+
+
+def test_scan_multi_tf_prefers_sniper(monkeypatch):
+    monkeypatch.setattr(bs, "last_signal_time", {})
+    monkeypatch.setattr(bs, "paused_symbols", {})
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {"paused": False, "signal_tfs": ["1h", "4h"]},
+    )
+    df = make_ohlcv(n=60)
+
+    def sms(df_arg, symbol="", **_k):
+        # вызывается по разу на каждый TF; отличим по счётчику
+        return []
+
+    calls = {"n": 0}
+
+    def brk(df_arg, symbol="", **_k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # 1h — ordinary (will set via trends: direction bullish, 4h bearish)
+            return [{
+                "symbol": symbol,
+                "signal_type": "Breakout",
+                "direction": "bullish",
+                "entry": 1.0,
+                "stop": 0.9,
+                "tp": 1.1,
+                "timestamp": df["timestamp"].iloc[-2],
+                "volume": 1.0,
+            }]
+        return [{
+            "symbol": symbol,
+            "signal_type": "SMS",
+            "direction": "bearish",
+            "entry": 2.0,
+            "stop": 2.1,
+            "tp": 1.9,
+            "timestamp": df["timestamp"].iloc[-1],
+            "volume": 1.0,
+        }]
+
+    # trends: 1h bullish, 4h bearish, 1d bearish → 4h signal bearish is sniper
+    trends = iter(["bullish", "bearish", "bearish"])
+
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=["X/USDT:USDT"]), patch(
+        "bingx_scanner.update_data", return_value=df
+    ), patch("bingx_scanner.find_sms_signals", side_effect=sms), patch(
+        "bingx_scanner.find_breaker_signals", side_effect=brk
+    ), patch("bingx_scanner.get_trend", side_effect=lambda *_a, **_k: next(trends)), patch(
+        "bingx_scanner.send_telegram_alert", return_value=True
+    ) as send, patch("bingx_scanner.rate_limit_sleep"):
+        bs.scan_all_markets(MagicMock())
+
+    sent = send.call_args[0][0]
+    assert sent["is_sniper"] is True
+    assert sent["timeframe"] == "4h"
+    assert sent["direction"] == "bearish"
+
+
+def test_scan_stops_mid_loop_on_pause(monkeypatch):
+    monkeypatch.setattr(bs, "last_signal_time", {})
+    monkeypatch.setattr(bs, "paused_symbols", {})
+    state = {"paused": False, "signal_tfs": ["1h"]}
+    checks = {"n": 0}
+
+    def load():
+        checks["n"] += 1
+        # после старта скана (первый load) на второй проверке в цикле — пауза
+        if checks["n"] >= 2:
+            state["paused"] = True
+        return dict(state)
+
+    monkeypatch.setattr(bs, "load_bot_settings", load)
+    upd = MagicMock(return_value=make_ohlcv(40))
+    with patch(
+        "bingx_scanner.get_all_usdt_futures",
+        return_value=["A/USDT:USDT", "B/USDT:USDT"],
+    ), patch("bingx_scanner.update_data", upd), patch(
+        "bingx_scanner.find_sms_signals", return_value=[]
+    ), patch("bingx_scanner.find_breaker_signals", return_value=[]), patch(
+        "bingx_scanner.rate_limit_sleep"
+    ):
+        bs.scan_all_markets(MagicMock())
+    # пауза на первой итерации — до update_data не доходим
+    assert upd.call_count == 0

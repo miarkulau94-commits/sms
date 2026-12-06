@@ -1,6 +1,6 @@
 # BingX SMS / Breakout Scanner
 
-Telegram-бот для сканирования USDT-M perpetual фьючерсов **BingX**. Ищет сетапы на **1H**, классифицирует по тренду **4H/1D**, шлёт алерты в Telegram.
+Telegram-бот для сканирования USDT-M perpetual фьючерсов **BingX**. Ищет сетапы SMS/Breakout на выбранных ТФ, классифицирует по старшим трендам, шлёт алерты и управляется из Telegram (меню слева внизу).
 
 Репозиторий: https://github.com/miarkulau94-commits/sms
 
@@ -12,16 +12,53 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 | **Breakout** | Пробой блока с закреплением close после BOS (Breakout & Close) |
 | **A+ (OTE)** | Временно отключён в сканере (код сохранён) |
 
-- **Снайперский** — направление = тренд 1D и 4H  
-- **Обычный** — без полного совпадения старших ТФ  
+Снайпер зависит от ТФ **поиска**:
+
+| Поиск | Снайпер |
+|-------|---------|
+| **1h** | направление = 4h **и** 1d |
+| **4h** | направление = 1d |
+| **1d** | без старшего фильтра (только обычные) |
+
+Данные **всегда** качаются по 1h/4h/1d; в Telegram меняются ТФ поиска, пауза и пивоты.
+
+**Пивоты по умолчанию:** Left = **6**, Right = **1** (настраиваются в Telegram).
+
+## Telegram-управление
+
+Кнопка **«Меню»** слева внизу (команды через `setMyCommands` при старте).  
+**Любое изменение** — только после «✅ Подтвердить» (60 сек).
+
+| Команда в Меню | Действие |
+|----------------|----------|
+| `/status` | пауза, режим ТФ, пивоты, до след. скана |
+| `/pause` | стоп сканов (процесс жив) |
+| `/resume` | снять паузу |
+| `/mode_1h` `/mode_4h` `/mode_1d` | ТФ поиска |
+| `/mode_4h1d` | 4h + 1d |
+| `/mode_all` | 1h + 4h + 1d |
+| `/pivots` | Pivot Left / Right (мастер или `/pivots 6 1`) |
+| `/help` | справка |
+
+Настройки: `data/bot_settings.json` (не в git):
+
+```json
+{
+  "paused": false,
+  "signal_tfs": ["1h"],
+  "pivot_left": 6,
+  "pivot_right": 1
+}
+```
 
 ## Цикл работы
 
-1. Сканирует все USDT swap-пары BingX (1H + тренды 4H/1D).  
-2. Шлёт SMS и Breakout (антиспам: 1 монета / 24ч).  
-3. **Умный сон** до следующего часа **+ 60 сек** (не фиксированные 60 минут после скана).  
+1. Фоновый long-poll Telegram (меню / подтверждения).  
+2. Если не на паузе — скан всех USDT swap-пар (CSV 1h+4h+1d).  
+3. SMS/Breakout на **выбранных** ТФ с текущими Pivot L/R; антиспам 1 монета / 24ч.  
+4. **Умный сон** до ближайшей свечи среди выбранных ТФ **+ 60 сек**.  
 
-Пример: скан закончился в 09:35 → сон до **10:01**.
+Примеры сна: режим `1h`, сейчас 09:35 → **10:01**; режим `4h` → **12:01**; `1d` → **00:01** следующего дня.
 
 ## Стек
 
@@ -58,15 +95,25 @@ python send_history.py   # историческая рассылка в Telegram
 
 Полные инструкции:
 
-- [DEPLOY.md](DEPLOY.md) — установка на Ubuntu / systemd  
+- [DEPLOY.md](DEPLOY.md) — установка на Ubuntu / systemd / обновление  
 - [SERVER_COMMANDS.md](SERVER_COMMANDS.md) — шпаргалка команд  
 
-Кратко на сервере после `git pull`:
+Кратко после `git push` с ПК:
 
 ```bash
-systemctl restart sms-bot
-journalctl -u sms-bot -f
+ssh root@IP
+systemctl stop sms-bot
+cd /root/sms
+# если git pull ругается на локальные правки:
+# git checkout -- bingx_scanner.py
+git pull
+source .venv/bin/activate
+pip install -r requirements.txt
+systemctl start sms-bot
+systemctl status sms-bot --no-pager
 ```
+
+`.env` и `data/` (CSV + `bot_settings.json`) при `git pull` не затираются.
 
 ## Данные
 
@@ -80,26 +127,38 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-Покрыты: хелперы API, CSV, пивоты/тренды, SMS/OTE/Breakout, Telegram, scan, умный сон, скрипты истории, глобальный smoke по всему проекту.
+Покрытие проекта:
+
+| Область | Файл(ы) тестов |
+|---------|----------------|
+| API / CSV / ретраи | `test_helpers.py`, `test_data_io.py` |
+| Пивоты / тренд | `test_pivots_trend.py` |
+| SMS / OTE / Breakout | `test_signals.py` |
+| Telegram-алерты | `test_telegram.py` |
+| Скан рынков | `test_scan.py` |
+| Умный сон по ТФ | `test_sleep_cycle.py` |
+| Меню, пауза, mode, pivots, confirm | `test_bot_control.py` |
+| Матрица API всего сканера + `run_bot` | `test_coverage_matrix.py` |
+| Глобальный smoke | `test_project_global.py` |
+| `send_history` / `test_history` | `test_history_scripts.py` |
 
 ## Индикатор TradingView (локально)
 
 Папка `indicators/` **не в git** (личный Pine-скрипт).  
-Если файл есть локально: `indicators/SMS_Breakout_BingX.pine` (v6) — зеркало логики на графике BingX 1H.
+Если файл есть локально: `indicators/SMS_Breakout_BingX.pine` (v6).
 
-Ссылка в Telegram-алерте:
-
-`https://www.tradingview.com/symbols/EWZSUSDT.P/?exchange=BINGX`
+Ссылка в алерте: `https://www.tradingview.com/symbols/EWZSUSDT.P/?exchange=BINGX`
 
 ## Структура
 
 ```
-bingx_scanner.py      # сканер, сигналы, Telegram, умный сон
+bingx_scanner.py      # сканер, сигналы, Telegram-меню, сон, настройки
 send_history.py
 test_history.py
-tests/                # юнит-тесты
+tests/                # юнит-тесты (весь проект)
 DEPLOY.md
 SERVER_COMMANDS.md
+pytest.ini
 requirements.txt
 .env.example
 ```
@@ -110,3 +169,4 @@ requirements.txt
 - ретраи `100410` / `109429`  
 - CSV удаляются только при реальном pause (`109415`)  
 - кэш pause-монет 24ч  
+- пауза из Telegram не убивает процесс (команды продолжают работать)  

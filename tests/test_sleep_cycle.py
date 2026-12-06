@@ -66,3 +66,16 @@ def test_midnight_rollover():
     got = bs.seconds_until_next_hourly_candle(now=now, buffer_seconds=60)
     expected = (datetime(2026, 12, 7, 0, 1, 0) - now).total_seconds()
     assert abs(got - expected) < 1e-6
+
+
+def test_selected_4h_1d_soonest_is_4h_afternoon():
+    now = datetime(2026, 12, 6, 13, 0, 0)
+    # 4h → 16:01; 1d → 00:01 next day → min = 4h
+    got = bs.seconds_until_next_selected_candles(["4h", "1d"], now=now, buffer_seconds=60)
+    only_4h = bs.seconds_until_next_tf_candle("4h", now=now, buffer_seconds=60)
+    assert abs(got - only_4h) < 1e-6
+
+
+def test_tf_candle_positive_default_now():
+    assert bs.seconds_until_next_tf_candle("4h") >= 1.0
+    assert bs.seconds_until_next_tf_candle("1d") >= 1.0

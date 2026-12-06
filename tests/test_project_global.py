@@ -50,6 +50,42 @@ REQUIRED_SCANNER_FUNCS = [
     "_format_msk_time",
     "send_telegram_alert",
     "seconds_until_next_hourly_candle",
+    "seconds_until_next_tf_candle",
+    "seconds_until_next_selected_candles",
+    "_floor_to_tf",
+    "normalize_signal_tfs",
+    "normalize_pivot_left",
+    "normalize_pivot_right",
+    "_default_settings",
+    "load_bot_settings",
+    "save_bot_settings",
+    "is_sniper_signal",
+    "interruptible_sleep",
+    "request_wake",
+    "_authorized_chat",
+    "_normalize_command",
+    "set_bot_menu_commands",
+    "_tg_api",
+    "_tg_send",
+    "_tg_edit",
+    "_tg_answer_callback",
+    "_remove_reply_keyboard",
+    "_confirm_keyboard",
+    "_mode_pick_keyboard",
+    "_pivot_left_keyboard",
+    "_pivot_right_keyboard",
+    "_settings_status_text",
+    "_help_text",
+    "_new_confirm_token",
+    "_ask_confirm",
+    "_ask_pivots_confirm",
+    "_start_pivots_setup",
+    "_apply_confirmed_action",
+    "handle_telegram_message",
+    "handle_telegram_callback",
+    "process_telegram_updates",
+    "telegram_control_loop",
+    "run_bot",
 ]
 
 
@@ -74,6 +110,11 @@ def test_constants_defined():
     assert "1h" in bs.TIMEFRAME_MS
     assert bs.GLOBAL_RPS_LIMIT > 0
     assert bs.BOOTSTRAP_DAYS["1h"] > 0
+    assert bs.DEFAULT_PIVOT_LEFT == 6
+    assert bs.DEFAULT_PIVOT_RIGHT == 1
+    assert bs.DEFAULT_BOT_SETTINGS["signal_tfs"] == ["1h"]
+    assert bs.DEFAULT_BOT_SETTINGS["pivot_left"] == 6
+    assert "pivots" in {c["command"] for c in bs.BOT_MENU_COMMANDS}
 
 
 # ---------------------------------------------------------------------------

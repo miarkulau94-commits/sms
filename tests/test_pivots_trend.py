@@ -8,6 +8,14 @@ import bingx_scanner as bs
 from tests.conftest import make_clear_pivots_df, make_ohlcv
 
 
+def test_find_pivots_default_signature_is_6_1():
+    import inspect
+
+    p = inspect.signature(bs.find_pivots).parameters
+    assert p["left"].default == 6
+    assert p["right"].default == 1
+
+
 def test_find_pivots_too_short():
     df = make_ohlcv(n=5)
     highs, lows = bs.find_pivots(df, left=5, right=5)

@@ -37,6 +37,21 @@ def test_send_telegram_placeholder_token(monkeypatch):
     assert bs.send_telegram_alert(_base_signal()) is False
 
 
+def test_send_telegram_includes_timeframe(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")
+    resp = MagicMock()
+    resp.ok = True
+    resp.json.return_value = {"ok": True}
+    with patch("bingx_scanner.requests.post", return_value=resp) as post, patch(
+        "bingx_scanner.rate_limit_sleep"
+    ):
+        assert bs.send_telegram_alert(_base_signal(timeframe="4h", is_sniper=True)) is True
+    text = post.call_args.kwargs["json"]["text"]
+    assert "4h" in text
+    assert "Таймфрейм поиска" in text
+
+
 def test_send_telegram_sms_sniper_ok(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
     monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")

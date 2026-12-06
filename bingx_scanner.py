@@ -1,10 +1,12 @@
-"""Сканер фьючерсов BingX: SMS на 1h + снайперский фильтр по тренду 4h/1d."""
+"""Сканер фьючерсов BingX: SMS/Breakout + Telegram-управление режимами ТФ."""
 
 from __future__ import annotations
 
 import html
+import json
 import os
 import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,11 +23,17 @@ BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
 DATA_DIR = BASE_DIR / "data"
+SETTINGS_PATH = DATA_DIR / "bot_settings.json"
 TIMEFRAMES = ("1h", "4h", "1d")
 TIMEFRAME_MS = {
     "1h": 60 * 60 * 1000,
     "4h": 4 * 60 * 60 * 1000,
     "1d": 24 * 60 * 60 * 1000,
+}
+TF_PERIOD = {
+    "1h": timedelta(hours=1),
+    "4h": timedelta(hours=4),
+    "1d": timedelta(days=1),
 }
 BOOTSTRAP_DAYS = {
     "1h": 14,
@@ -34,6 +42,18 @@ BOOTSTRAP_DAYS = {
 }
 GLOBAL_RPS_LIMIT = 10
 SCAN_INTERVAL = 60 * 60  # 1 час
+CONFIRM_TTL_SEC = 60
+DEFAULT_PIVOT_LEFT = 6
+DEFAULT_PIVOT_RIGHT = 1
+PIVOT_LEFT_MIN, PIVOT_LEFT_MAX = 1, 20
+PIVOT_RIGHT_MIN, PIVOT_RIGHT_MAX = 1, 10
+
+DEFAULT_BOT_SETTINGS: dict = {
+    "paused": False,
+    "signal_tfs": ["1h"],
+    "pivot_left": DEFAULT_PIVOT_LEFT,
+    "pivot_right": DEFAULT_PIVOT_RIGHT,
+}
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
@@ -42,6 +62,13 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 last_signal_time: dict[str, float] = {}
 # Монеты на паузе BingX — не дергаем API, иначе лимит 109429
 paused_symbols: dict[str, float] = {}
+
+# Telegram-управление: пробуждение главного цикла + pending-подтверждения
+_wake_event = threading.Event()
+_pending_confirm: dict[str, dict] = {}
+_pivot_draft: dict[str, dict] = {}  # chat_id → {left?: int}
+_tg_offset: int | None = None
+_settings_lock = threading.Lock()
 
 
 class MarketPausedError(Exception):
@@ -332,8 +359,8 @@ def _delete_symbol_csvs(symbol: str) -> None:
 
 def find_pivots(
     df: pd.DataFrame,
-    left: int = 5,
-    right: int = 5,
+    left: int = DEFAULT_PIVOT_LEFT,
+    right: int = DEFAULT_PIVOT_RIGHT,
 ) -> tuple[list[dict], list[dict]]:
     highs: list[dict] = []
     lows: list[dict] = []
@@ -356,7 +383,11 @@ def find_pivots(
     return highs, lows
 
 
-def get_trend(df: pd.DataFrame, left: int = 5, right: int = 5) -> str:
+def get_trend(
+    df: pd.DataFrame,
+    left: int = DEFAULT_PIVOT_LEFT,
+    right: int = DEFAULT_PIVOT_RIGHT,
+) -> str:
     """
     Тренд по последним 2 подтверждённым High и Low.
     bullish: HH + HL | bearish: LH + LL | иначе neutral.
@@ -383,8 +414,8 @@ def get_trend(df: pd.DataFrame, left: int = 5, right: int = 5) -> str:
 def find_sms_signals(
     df: pd.DataFrame,
     symbol: str = "",
-    left: int = 5,
-    right: int = 5,
+    left: int = DEFAULT_PIVOT_LEFT,
+    right: int = DEFAULT_PIVOT_RIGHT,
     only_last: bool = True,
     vol_sma: int = 20,
     vol_mult: float = 1.1,
@@ -479,8 +510,8 @@ def find_sms_signals(
 def find_ote_signals(
     df: pd.DataFrame,
     symbol: str = "",
-    left: int = 5,
-    right: int = 5,
+    left: int = DEFAULT_PIVOT_LEFT,
+    right: int = DEFAULT_PIVOT_RIGHT,
     only_last: bool = True,
     max_bars_after_bos: int = 20,
 ) -> list[dict]:
@@ -603,8 +634,8 @@ def find_ote_signals(
 def find_breaker_signals(
     df: pd.DataFrame,
     symbol: str = "",
-    left: int = 5,
-    right: int = 5,
+    left: int = DEFAULT_PIVOT_LEFT,
+    right: int = DEFAULT_PIVOT_RIGHT,
     only_last: bool = True,
 ) -> list[dict]:
     """
@@ -770,8 +801,9 @@ def find_breaker_signals(
 
 def _print_signal(sig: dict) -> None:
     tag = "СНАЙПЕР" if sig.get("is_sniper") else "ОБЫЧНЫЙ"
+    tf = sig.get("timeframe", "?")
     print(
-        f"  [{tag}] {sig.get('signal_type', '?')} | {sig['symbol']} | {sig['direction']} | "
+        f"  [{tag}] {sig.get('signal_type', '?')} {tf} | {sig['symbol']} | {sig['direction']} | "
         f"entry={sig['entry']:.4f} stop={sig['stop']:.4f} tp={sig['tp']:.4f} | "
         f"1d={sig.get('trend_1d')} 4h={sig.get('trend_4h')} 1h={sig.get('trend_1h')} | "
         f"{sig['timestamp']}"
@@ -794,15 +826,193 @@ def _tradingview_bingx_url(symbol: str) -> str:
     )
 
 
+def normalize_signal_tfs(tfs: list | tuple | None) -> list[str]:
+    """Оставляет только 1h/4h/1d в стабильном порядке; пусто → ['1h']."""
+    allowed = set(TIMEFRAMES)
+    chosen = {str(t) for t in (tfs or []) if str(t) in allowed}
+    out = [t for t in TIMEFRAMES if t in chosen]
+    return out or ["1h"]
+
+
+def normalize_pivot_left(value) -> int:
+    try:
+        v = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_PIVOT_LEFT
+    return max(PIVOT_LEFT_MIN, min(PIVOT_LEFT_MAX, v))
+
+
+def normalize_pivot_right(value) -> int:
+    try:
+        v = int(value)
+    except (TypeError, ValueError):
+        return DEFAULT_PIVOT_RIGHT
+    return max(PIVOT_RIGHT_MIN, min(PIVOT_RIGHT_MAX, v))
+
+
+def _default_settings() -> dict:
+    return {
+        "paused": bool(DEFAULT_BOT_SETTINGS["paused"]),
+        "signal_tfs": list(DEFAULT_BOT_SETTINGS["signal_tfs"]),
+        "pivot_left": int(DEFAULT_BOT_SETTINGS["pivot_left"]),
+        "pivot_right": int(DEFAULT_BOT_SETTINGS["pivot_right"]),
+    }
+
+
+def load_bot_settings() -> dict:
+    """Читает data/bot_settings.json; при ошибке — дефолт."""
+    with _settings_lock:
+        try:
+            if SETTINGS_PATH.exists():
+                raw = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    return {
+                        "paused": bool(raw.get("paused", False)),
+                        "signal_tfs": normalize_signal_tfs(raw.get("signal_tfs")),
+                        "pivot_left": normalize_pivot_left(
+                            raw.get("pivot_left", DEFAULT_PIVOT_LEFT)
+                        ),
+                        "pivot_right": normalize_pivot_right(
+                            raw.get("pivot_right", DEFAULT_PIVOT_RIGHT)
+                        ),
+                    }
+        except Exception as exc:
+            print(f"[warn] load_bot_settings: {exc}")
+        return _default_settings()
+
+
+def save_bot_settings(settings: dict) -> dict:
+    """Сохраняет настройки атомарно и возвращает нормализованную копию."""
+    normalized = {
+        "paused": bool(settings.get("paused", False)),
+        "signal_tfs": normalize_signal_tfs(settings.get("signal_tfs")),
+        "pivot_left": normalize_pivot_left(
+            settings.get("pivot_left", DEFAULT_PIVOT_LEFT)
+        ),
+        "pivot_right": normalize_pivot_right(
+            settings.get("pivot_right", DEFAULT_PIVOT_RIGHT)
+        ),
+    }
+    with _settings_lock:
+        try:
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = SETTINGS_PATH.with_suffix(".tmp")
+            tmp.write_text(
+                json.dumps(normalized, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            tmp.replace(SETTINGS_PATH)
+        except Exception as exc:
+            print(f"[ошибка] save_bot_settings: {exc}")
+    return normalized
+
+
+def request_wake() -> None:
+    """Пробуждает главный цикл (после паузы/смены режима)."""
+    _wake_event.set()
+
+
+def interruptible_sleep(total_seconds: float, chunk: float = 5.0) -> None:
+    """Сон кусками; прерывается request_wake()."""
+    _wake_event.clear()
+    end = time.time() + max(float(total_seconds), 0.0)
+    while time.time() < end:
+        if _wake_event.wait(timeout=min(chunk, max(end - time.time(), 0.05))):
+            _wake_event.clear()
+            return
+
+
+def is_sniper_signal(
+    signal_tf: str,
+    direction: str,
+    trend_1h: str,
+    trend_4h: str,
+    trend_1d: str,
+) -> bool:
+    """
+    Снайпер по старшим ТФ:
+    - 1h → направление = 4h и 1d
+    - 4h → направление = 1d
+    - 1d → без старшего фильтра (всегда обычный)
+    """
+    direction = str(direction).lower()
+    if signal_tf == "1h":
+        return direction == str(trend_4h).lower() and direction == str(trend_1d).lower()
+    if signal_tf == "4h":
+        return direction == str(trend_1d).lower()
+    return False
+
+
+def _floor_to_tf(dt: datetime, timeframe: str) -> datetime:
+    """Округление вниз до границы свечи ТФ (локальное время сервера)."""
+    if timeframe == "1h":
+        return dt.replace(minute=0, second=0, microsecond=0)
+    if timeframe == "4h":
+        hour = (dt.hour // 4) * 4
+        return dt.replace(hour=hour, minute=0, second=0, microsecond=0)
+    if timeframe == "1d":
+        return dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    raise ValueError(f"unknown timeframe: {timeframe}")
+
+
+def seconds_until_next_tf_candle(
+    timeframe: str,
+    now: datetime | None = None,
+    buffer_seconds: int = 60,
+) -> float:
+    """Сон до следующей свечи ТФ + buffer (минимум 1 сек)."""
+    if timeframe not in TF_PERIOD:
+        raise ValueError(f"unknown timeframe: {timeframe}")
+    if now is None:
+        now = datetime.now()
+    period = TF_PERIOD[timeframe]
+    target = _floor_to_tf(now + period, timeframe) + timedelta(seconds=buffer_seconds)
+    sleep_seconds = (target - now).total_seconds()
+    if sleep_seconds <= 0:
+        target = _floor_to_tf(now + period + period, timeframe) + timedelta(
+            seconds=buffer_seconds
+        )
+        sleep_seconds = (target - now).total_seconds()
+    return max(float(sleep_seconds), 1.0)
+
+
+def seconds_until_next_selected_candles(
+    timeframes: list[str] | tuple[str, ...] | None = None,
+    now: datetime | None = None,
+    buffer_seconds: int = 60,
+) -> float:
+    """Ближайшее пробуждение среди выбранных ТФ поиска сигналов."""
+    tfs = normalize_signal_tfs(list(timeframes) if timeframes is not None else None)
+    return min(
+        seconds_until_next_tf_candle(tf, now=now, buffer_seconds=buffer_seconds)
+        for tf in tfs
+    )
+
+
 def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
-    """SMS + Breakout на 1h; снайпер если тренд 1d и 4h совпадают с направлением."""
+    """SMS + Breakout на выбранных ТФ; данные 1h/4h/1d качаются всегда."""
+    settings = load_bot_settings()
+    signal_tfs = normalize_signal_tfs(settings.get("signal_tfs"))
+    pivot_left = normalize_pivot_left(settings.get("pivot_left", DEFAULT_PIVOT_LEFT))
+    pivot_right = normalize_pivot_right(settings.get("pivot_right", DEFAULT_PIVOT_RIGHT))
+    if settings.get("paused"):
+        print("[scan] пропуск: бот на паузе (Telegram /pause)")
+        return
+
     ex = exchange or _make_exchange()
     symbols = get_all_usdt_futures(ex)
     total = len(symbols)
-    print(f"[scan] старт, пар: {total}")
+    print(
+        f"[scan] старт, пар: {total}, поиск на ТФ: {', '.join(signal_tfs)}, "
+        f"Pivot L={pivot_left} R={pivot_right}"
+    )
 
     for i, symbol in enumerate(symbols, 1):
         try:
+            if load_bot_settings()["paused"]:
+                print("[scan] остановлен паузой mid-scan")
+                break
+
             print(f"[{i}/{total}] {symbol}")
 
             if (
@@ -844,34 +1054,58 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 rate_limit_sleep()
                 continue
 
-            signals_sms = find_sms_signals(df_1h, symbol=symbol, only_last=True)
-            # signals_ote = find_ote_signals(df_1h, symbol=symbol, only_last=True)  # A+ временно отключён
-            signals_brk = find_breaker_signals(df_1h, symbol=symbol, only_last=True)
-            signals = list(signals_sms) + list(signals_brk)
+            dfs = {"1h": df_1h, "4h": df_4h, "1d": df_1d}
+            trend_1h = get_trend(df_1h, left=pivot_left, right=pivot_right)
+            trend_4h = get_trend(df_4h, left=pivot_left, right=pivot_right)
+            trend_1d = get_trend(df_1d, left=pivot_left, right=pivot_right)
+
+            signals: list[dict] = []
+            for tf in signal_tfs:
+                df_tf = dfs[tf]
+                sms = find_sms_signals(
+                    df_tf,
+                    symbol=symbol,
+                    only_last=True,
+                    left=pivot_left,
+                    right=pivot_right,
+                )
+                brk = find_breaker_signals(
+                    df_tf,
+                    symbol=symbol,
+                    only_last=True,
+                    left=pivot_left,
+                    right=pivot_right,
+                )
+                for sig in list(sms) + list(brk):
+                    item = dict(sig)
+                    item["timeframe"] = tf
+                    item["pivot_left"] = pivot_left
+                    item["pivot_right"] = pivot_right
+                    item["is_sniper"] = is_sniper_signal(
+                        tf, item["direction"], trend_1h, trend_4h, trend_1d
+                    )
+                    item["trend_1d"] = trend_1d
+                    item["trend_4h"] = trend_4h
+                    item["trend_1h"] = trend_1h
+                    if "signal_type" not in item:
+                        item["signal_type"] = "SMS"
+                    signals.append(item)
+
             if not signals:
                 rate_limit_sleep()
                 continue
 
-            trend_1h = get_trend(df_1h)
-            trend_4h = get_trend(df_4h)
-            trend_1d = get_trend(df_1d)
+            # Снайперские — первыми, затем более старший ТФ
+            tf_rank = {"1d": 0, "4h": 1, "1h": 2}
+            signals.sort(
+                key=lambda s: (
+                    not s["is_sniper"],
+                    tf_rank.get(str(s.get("timeframe", "1h")), 9),
+                    str(s["timestamp"]),
+                )
+            )
 
-            # Снайперские — первыми
-            enriched = []
             for sig in signals:
-                direction = sig["direction"]
-                is_sniper = direction == trend_1d and direction == trend_4h
-                sig = dict(sig)
-                sig["is_sniper"] = is_sniper
-                sig["trend_1d"] = trend_1d
-                sig["trend_4h"] = trend_4h
-                sig["trend_1h"] = trend_1h
-                if "signal_type" not in sig:
-                    sig["signal_type"] = "SMS"
-                enriched.append(sig)
-            enriched.sort(key=lambda s: (not s["is_sniper"], str(s["timestamp"])))
-
-            for sig in enriched:
                 if (
                     symbol in last_signal_time
                     and (time.time() - last_signal_time[symbol]) < 24 * 3600
@@ -879,11 +1113,8 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     print(f"[skip] уже был сигнал за 24ч: {symbol}")
                     break
 
-                # SMS и Breakout — всегда (обычные и снайперские)
                 stype = sig.get("signal_type", "")
-                if stype in ("SMS", "Breakout"):
-                    pass
-                else:
+                if stype not in ("SMS", "Breakout"):
                     print(f"[skip] неизвестный тип сигнала: {stype}")
                     continue
 
@@ -990,6 +1221,9 @@ def send_telegram_alert(signal: dict) -> bool:
             description,
             "",
             f"Монета: <b>{html.escape(symbol)}</b>",
+            f"Таймфрейм поиска: <b>{html.escape(str(signal.get('timeframe', '1h')))}</b>",
+            f"Pivot: L={html.escape(str(signal.get('pivot_left', DEFAULT_PIVOT_LEFT)))} "
+            f"R={html.escape(str(signal.get('pivot_right', DEFAULT_PIVOT_RIGHT)))}",
             f"Тип сигнала: {html.escape(signal_type)}",
             f"Направление: {direction_html}",
             f"Тренд 1Д: {trend_1d_html} | Тренд 4Ч: {trend_4h_html}",
@@ -1038,37 +1272,531 @@ def seconds_until_next_hourly_candle(
     now: datetime | None = None,
     buffer_seconds: int = 60,
 ) -> float:
-    """
-    Сколько секунд спать до следующего часа + buffer_seconds
-    (запас, чтобы биржа успела закрыть 1h-свечу).
-    Отрицательное/нулевое время → следующий час; минимум 1 сек.
-    """
-    if now is None:
-        now = datetime.now()
-    # если сейчас 09:35 → цель 10:00, затем + buffer
-    target = (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
-    target += timedelta(seconds=buffer_seconds)
-    sleep_seconds = (target - now).total_seconds()
-    if sleep_seconds <= 0:
-        target += timedelta(hours=1)
-        sleep_seconds = (target - now).total_seconds()
-    return max(float(sleep_seconds), 1.0)
+    """Сон до следующей 1h-свечи + buffer (обёртка над seconds_until_next_tf_candle)."""
+    return seconds_until_next_tf_candle("1h", now=now, buffer_seconds=buffer_seconds)
 
 
-if __name__ == "__main__":
-    print("=== BingX бот: SMS + Breakout, снайпер / обычный ===")
-    print(f"TF: 1h/4h/1d | RPS: {GLOBAL_RPS_LIMIT} | умный сон до :00+60с\n")
+# ---------------------------------------------------------------------------
+# Telegram-управление (двойное подтверждение)
+# ---------------------------------------------------------------------------
+
+_MODE_PRESETS: dict[str, list[str]] = {
+    "1h": ["1h"],
+    "4h": ["4h"],
+    "1d": ["1d"],
+    "4h1d": ["4h", "1d"],
+    "all": ["1h", "4h", "1d"],
+}
+
+# Команды кнопки «Меню» слева внизу в Telegram
+BOT_MENU_COMMANDS: list[dict[str, str]] = [
+    {"command": "status", "description": "Статус бота"},
+    {"command": "pause", "description": "Пауза сканирования"},
+    {"command": "resume", "description": "Возобновить сканирование"},
+    {"command": "mode_1h", "description": "Поиск сигналов: 1h"},
+    {"command": "mode_4h", "description": "Поиск сигналов: 4h"},
+    {"command": "mode_1d", "description": "Поиск сигналов: 1d"},
+    {"command": "mode_4h1d", "description": "Поиск сигналов: 4h + 1d"},
+    {"command": "mode_all", "description": "Поиск сигналов: 1h + 4h + 1d"},
+    {"command": "pivots", "description": "Настроить Pivot Left / Right"},
+    {"command": "help", "description": "Справка"},
+]
+
+
+def _authorized_chat(chat_id) -> bool:
+    return str(chat_id) == str(TELEGRAM_CHAT_ID)
+
+
+def _normalize_command(text: str) -> str:
+    """'/status@MyBingXBot args' → '/status'; иначе lower-текст."""
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    first = raw.split()[0]
+    if first.startswith("/"):
+        return first.split("@", 1)[0].lower()
+    return raw.lower()
+
+
+def set_bot_menu_commands() -> bool:
+    """Регистрирует команды в системном «Меню» Telegram (слева внизу)."""
+    data = _tg_api("setMyCommands", {"commands": BOT_MENU_COMMANDS})
+    if data:
+        print("[tg] меню команд обновлено (кнопка «Меню»)")
+        return True
+    print("[tg] не удалось setMyCommands")
+    return False
+
+
+def _tg_api(method: str, payload: dict | None = None) -> dict | None:
+    if not TELEGRAM_TOKEN or "ТВОЙ_" in TELEGRAM_TOKEN:
+        return None
+    try:
+        resp = requests.post(
+            f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/{method}",
+            json=payload or {},
+            timeout=35,
+        )
+        if not resp.ok:
+            print(f"[tg] HTTP {resp.status_code}: {resp.text[:300]}")
+            return None
+        data = resp.json()
+        if not data.get("ok"):
+            print(f"[tg] API error: {data}")
+            return None
+        return data
+    except Exception as exc:
+        print(f"[tg] {method}: {exc}")
+        return None
+
+
+def _tg_send(chat_id, text: str, reply_markup: dict | None = None) -> None:
+    payload: dict = {
+        "chat_id": chat_id,
+        "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+    }
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    _tg_api("sendMessage", payload)
+
+
+def _tg_edit(chat_id, message_id: int, text: str, reply_markup: dict | None = None) -> None:
+    payload: dict = {
+        "chat_id": chat_id,
+        "message_id": message_id,
+        "text": text,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+    }
+    if reply_markup is not None:
+        payload["reply_markup"] = reply_markup
+    _tg_api("editMessageText", payload)
+
+
+def _tg_answer_callback(callback_id: str, text: str = "") -> None:
+    _tg_api("answerCallbackQuery", {"callback_query_id": callback_id, "text": text})
+
+
+def _remove_reply_keyboard() -> dict:
+    """Убирает старую reply-клавиатуру — управление только через «Меню»."""
+    return {"remove_keyboard": True}
+
+
+def _confirm_keyboard(token: str) -> dict:
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "✅ Подтвердить", "callback_data": f"yes:{token}"},
+                {"text": "❌ Отмена", "callback_data": f"no:{token}"},
+            ]
+        ]
+    }
+
+
+def _mode_pick_keyboard() -> dict:
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "1h", "callback_data": "pick:1h"},
+                {"text": "4h", "callback_data": "pick:4h"},
+                {"text": "1d", "callback_data": "pick:1d"},
+            ],
+            [
+                {"text": "4h + 1d", "callback_data": "pick:4h1d"},
+                {"text": "все (1h+4h+1d)", "callback_data": "pick:all"},
+            ],
+            [{"text": "❌ Закрыть", "callback_data": "pick:cancel"}],
+        ]
+    }
+
+
+def _pivot_left_keyboard() -> dict:
+    vals = (3, 4, 5, 6, 7, 8, 10, 12)
+    row1 = [{"text": str(v), "callback_data": f"pl:{v}"} for v in vals[:4]]
+    row2 = [{"text": str(v), "callback_data": f"pl:{v}"} for v in vals[4:]]
+    return {
+        "inline_keyboard": [
+            row1,
+            row2,
+            [{"text": "❌ Закрыть", "callback_data": "pl:cancel"}],
+        ]
+    }
+
+
+def _pivot_right_keyboard() -> dict:
+    vals = (1, 2, 3, 4, 5)
+    row = [{"text": str(v), "callback_data": f"pr:{v}"} for v in vals]
+    return {
+        "inline_keyboard": [
+            row,
+            [{"text": "❌ Закрыть", "callback_data": "pr:cancel"}],
+        ]
+    }
+
+
+def _settings_status_text() -> str:
+    s = load_bot_settings()
+    state = "⏸ на паузе" if s.get("paused") else "▶️ сканирует"
+    tfs = ", ".join(normalize_signal_tfs(s.get("signal_tfs")))
+    left = normalize_pivot_left(s.get("pivot_left", DEFAULT_PIVOT_LEFT))
+    right = normalize_pivot_right(s.get("pivot_right", DEFAULT_PIVOT_RIGHT))
+    sleep_s = seconds_until_next_selected_candles(s.get("signal_tfs"))
+    return (
+        f"<b>Статус бота</b>\n"
+        f"Состояние: {state}\n"
+        f"Поиск сигналов: <b>{html.escape(tfs)}</b>\n"
+        f"Pivot: Left=<b>{left}</b> Right=<b>{right}</b>\n"
+        f"Данные качаются: 1h, 4h, 1d\n"
+        f"До следующего скана (по выбранным ТФ): ~{sleep_s / 60:.0f} мин\n"
+        f"Снайпер: 1h→4h+1d; 4h→1d; 1d→без фильтра"
+    )
+
+
+def _help_text() -> str:
+    return (
+        "<b>Управление SMS/Breakout ботом</b>\n\n"
+        "Открой кнопку <b>Меню</b> слева внизу и выбери команду:\n"
+        "/status — статус\n"
+        "/pause — пауза сканов\n"
+        "/resume — возобновить\n"
+        "/mode_1h /mode_4h /mode_1d — ТФ поиска\n"
+        "/mode_4h1d — 4h + 1d\n"
+        "/mode_all — все ТФ\n"
+        "/pivots — Pivot Left / Right (по умолчанию 6 / 1)\n"
+        "  или /pivots 6 1\n"
+        "/help — эта справка\n\n"
+        "Любое изменение — только после <b>двойного подтверждения</b> "
+        "(кнопка «Подтвердить»).\n"
+        "CSV по 1h/4h/1d качаются всегда; меняется только ТФ поиска сигналов."
+    )
+
+
+def _new_confirm_token(action: str, payload: dict | None = None) -> str:
+    token = f"{int(time.time() * 1000) % 10_000_000:07d}"
+    _pending_confirm[token] = {
+        "action": action,
+        "payload": payload or {},
+        "expires": time.time() + CONFIRM_TTL_SEC,
+    }
+    # чистка просроченных
+    now = time.time()
+    for key in list(_pending_confirm):
+        if _pending_confirm[key]["expires"] < now:
+            _pending_confirm.pop(key, None)
+    return token
+
+
+def _ask_confirm(chat_id, action: str, title: str, payload: dict | None = None) -> None:
+    token = _new_confirm_token(action, payload)
+    _tg_send(
+        chat_id,
+        f"⚠️ <b>Подтверждение</b>\n{title}\n\n"
+        f"Нажми «Подтвердить» в течение {CONFIRM_TTL_SEC} сек, иначе отменится.",
+        reply_markup=_confirm_keyboard(token),
+    )
+
+
+def _apply_confirmed_action(action: str, payload: dict) -> str:
+    settings = load_bot_settings()
+    if action == "pause":
+        settings["paused"] = True
+        save_bot_settings(settings)
+        request_wake()
+        return "⏸ Сканирование на паузе."
+    if action == "resume":
+        settings["paused"] = False
+        save_bot_settings(settings)
+        request_wake()
+        return "▶️ Сканирование возобновлено (или начнётся после текущего сна)."
+    if action == "mode":
+        tfs = normalize_signal_tfs(payload.get("tfs"))
+        settings["signal_tfs"] = tfs
+        save_bot_settings(settings)
+        request_wake()
+        return f"⏱ Режим поиска: <b>{html.escape(', '.join(tfs))}</b>"
+    if action == "pivots":
+        left = normalize_pivot_left(payload.get("left", DEFAULT_PIVOT_LEFT))
+        right = normalize_pivot_right(payload.get("right", DEFAULT_PIVOT_RIGHT))
+        settings["pivot_left"] = left
+        settings["pivot_right"] = right
+        save_bot_settings(settings)
+        request_wake()
+        return f"📐 Pivot Left=<b>{left}</b> Right=<b>{right}</b>"
+    return "Неизвестное действие."
+
+
+def _start_pivots_setup(chat_id) -> None:
+    s = load_bot_settings()
+    _pivot_draft.pop(str(chat_id), None)
+    _tg_send(
+        chat_id,
+        f"📐 Сейчас Pivot Left=<b>{s['pivot_left']}</b> "
+        f"Right=<b>{s['pivot_right']}</b>\n"
+        f"По умолчанию: {DEFAULT_PIVOT_LEFT} / {DEFAULT_PIVOT_RIGHT}\n\n"
+        "Шаг 1/2 — выбери <b>Pivot Left</b>:",
+        reply_markup=_pivot_left_keyboard(),
+    )
+
+
+def _ask_pivots_confirm(chat_id, left: int, right: int) -> None:
+    _ask_confirm(
+        chat_id,
+        "pivots",
+        f"Установить Pivot Left=<b>{left}</b> Right=<b>{right}</b>?",
+        payload={"left": left, "right": right},
+    )
+
+
+def handle_telegram_message(msg: dict) -> None:
+    """Обработка команд из кнопки «Меню» / текста."""
+    chat = msg.get("chat") or {}
+    chat_id = chat.get("id")
+    if not _authorized_chat(chat_id):
+        return
+    text = str(msg.get("text") or "").strip()
+    cmd = _normalize_command(text)
+
+    if cmd in ("/start", "/help"):
+        _tg_send(chat_id, _help_text(), reply_markup=_remove_reply_keyboard())
+        return
+    if cmd == "/status":
+        _tg_send(chat_id, _settings_status_text())
+        return
+    if cmd == "/pause":
+        _ask_confirm(chat_id, "pause", "Поставить бота на <b>паузу</b>?")
+        return
+    if cmd in ("/resume", "/start_scan"):
+        _ask_confirm(chat_id, "resume", "Снять паузу и <b>возобновить</b> сканы?")
+        return
+    if cmd == "/mode":
+        _tg_send(
+            chat_id,
+            "Выбери таймфрейм(ы) поиска сигналов:\n"
+            "(потом потребуется подтверждение)",
+            reply_markup=_mode_pick_keyboard(),
+        )
+        return
+
+    if cmd == "/pivots":
+        parts = text.split()
+        # /pivots 6 1 — сразу к подтверждению
+        if len(parts) >= 3:
+            left = normalize_pivot_left(parts[1])
+            right = normalize_pivot_right(parts[2])
+            _ask_pivots_confirm(chat_id, left, right)
+            return
+        _start_pivots_setup(chat_id)
+        return
+
+    mode_cmds = {
+        "/mode_1h": "1h",
+        "/mode_4h": "4h",
+        "/mode_1d": "1d",
+        "/mode_4h1d": "4h1d",
+        "/mode_all": "all",
+    }
+    if cmd in mode_cmds:
+        key = mode_cmds[cmd]
+        tfs = _MODE_PRESETS[key]
+        label = ", ".join(tfs)
+        _ask_confirm(
+            chat_id,
+            "mode",
+            f"Включить поиск сигналов на: <b>{html.escape(label)}</b>?",
+            payload={"tfs": tfs},
+        )
+        return
+
+    _tg_send(
+        chat_id,
+        "Не понял команду. Открой <b>Меню</b> слева внизу или /help",
+        reply_markup=_remove_reply_keyboard(),
+    )
+
+
+def handle_telegram_callback(cq: dict) -> None:
+    """Inline-кнопки: выбор режима и подтверждение."""
+    chat = (cq.get("message") or {}).get("chat") or {}
+    chat_id = chat.get("id")
+    message_id = (cq.get("message") or {}).get("message_id")
+    data = str(cq.get("data") or "")
+    callback_id = str(cq.get("id") or "")
+
+    if not _authorized_chat(chat_id):
+        _tg_answer_callback(callback_id, "Нет доступа")
+        return
+
+    if data.startswith("pick:"):
+        key = data.split(":", 1)[1]
+        _tg_answer_callback(callback_id)
+        if key == "cancel":
+            if message_id:
+                _tg_edit(chat_id, message_id, "Выбор режима отменён.")
+            return
+        tfs = _MODE_PRESETS.get(key)
+        if not tfs:
+            _tg_send(chat_id, "Неизвестный режим.")
+            return
+        label = ", ".join(tfs)
+        _ask_confirm(
+            chat_id,
+            "mode",
+            f"Включить поиск сигналов на: <b>{html.escape(label)}</b>?",
+            payload={"tfs": tfs},
+        )
+        return
+
+    if data.startswith("pl:"):
+        key = data.split(":", 1)[1]
+        _tg_answer_callback(callback_id)
+        if key == "cancel":
+            _pivot_draft.pop(str(chat_id), None)
+            if message_id:
+                _tg_edit(chat_id, message_id, "Настройка пивотов отменена.")
+            return
+        left = normalize_pivot_left(key)
+        _pivot_draft[str(chat_id)] = {"left": left}
+        if message_id:
+            _tg_edit(
+                chat_id,
+                message_id,
+                f"Pivot Left=<b>{left}</b>\nШаг 2/2 — выбери <b>Pivot Right</b>:",
+                reply_markup=_pivot_right_keyboard(),
+            )
+        else:
+            _tg_send(
+                chat_id,
+                f"Pivot Left=<b>{left}</b>\nШаг 2/2 — выбери <b>Pivot Right</b>:",
+                reply_markup=_pivot_right_keyboard(),
+            )
+        return
+
+    if data.startswith("pr:"):
+        key = data.split(":", 1)[1]
+        _tg_answer_callback(callback_id)
+        if key == "cancel":
+            _pivot_draft.pop(str(chat_id), None)
+            if message_id:
+                _tg_edit(chat_id, message_id, "Настройка пивотов отменена.")
+            return
+        draft = _pivot_draft.pop(str(chat_id), None) or {}
+        left = normalize_pivot_left(draft.get("left", DEFAULT_PIVOT_LEFT))
+        right = normalize_pivot_right(key)
+        if message_id:
+            _tg_edit(
+                chat_id,
+                message_id,
+                f"Выбрано Left=<b>{left}</b> Right=<b>{right}</b>. Жди подтверждение…",
+            )
+        _ask_pivots_confirm(chat_id, left, right)
+        return
+
+    if data.startswith("yes:") or data.startswith("no:"):
+        kind, token = data.split(":", 1)
+        pending = _pending_confirm.pop(token, None)
+        _tg_answer_callback(callback_id)
+        if not pending or pending["expires"] < time.time():
+            if message_id:
+                _tg_edit(chat_id, message_id, "⏳ Подтверждение устарело. Запроси действие снова.")
+            return
+        if kind == "no":
+            if message_id:
+                _tg_edit(chat_id, message_id, "❌ Отменено.")
+            return
+        result = _apply_confirmed_action(pending["action"], pending.get("payload") or {})
+        if message_id:
+            _tg_edit(chat_id, message_id, f"✅ {result}")
+        else:
+            _tg_send(chat_id, f"✅ {result}")
+        return
+
+    _tg_answer_callback(callback_id, "Неизвестная кнопка")
+
+
+def process_telegram_updates(updates: list) -> None:
+    for upd in updates:
+        try:
+            if "callback_query" in upd:
+                handle_telegram_callback(upd["callback_query"])
+            elif "message" in upd:
+                handle_telegram_message(upd["message"])
+        except Exception as exc:
+            print(f"[tg] update error: {exc}")
+
+
+def telegram_control_loop(stop_event: threading.Event | None = None) -> None:
+    """Long-polling getUpdates в фоне."""
+    global _tg_offset
+    print("[tg] поток управления запущен")
+    while stop_event is None or not stop_event.is_set():
+        if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID or "ТВОЙ_" in TELEGRAM_TOKEN:
+            time.sleep(5)
+            continue
+        payload: dict = {"timeout": 25, "allowed_updates": ["message", "callback_query"]}
+        if _tg_offset is not None:
+            payload["offset"] = _tg_offset
+        data = _tg_api("getUpdates", payload)
+        if not data:
+            time.sleep(2)
+            continue
+        updates = data.get("result") or []
+        if updates:
+            _tg_offset = int(updates[-1]["update_id"]) + 1
+            process_telegram_updates(updates)
+
+
+def run_bot() -> None:
+    """Главный цикл: Telegram-контроль + скан + сон по выбранным ТФ."""
+    print("=== BingX бот: SMS + Breakout + Telegram-управление ===")
+    settings = load_bot_settings()
+    print(
+        f"TF данные: 1h/4h/1d | поиск: {', '.join(settings['signal_tfs'])} | "
+        f"RPS: {GLOBAL_RPS_LIMIT} | пауза={settings['paused']}\n"
+    )
+
+    tg_thread = threading.Thread(
+        target=telegram_control_loop, name="telegram-control", daemon=True
+    )
+    tg_thread.start()
+
+    if TELEGRAM_TOKEN and TELEGRAM_CHAT_ID and "ТВОЙ_" not in TELEGRAM_TOKEN:
+        set_bot_menu_commands()
+        _tg_send(
+            TELEGRAM_CHAT_ID,
+            "✅ Бот запущен.\n"
+            "Управление — кнопка <b>Меню</b> слева внизу.\n\n"
+            + _settings_status_text(),
+            reply_markup=_remove_reply_keyboard(),
+        )
 
     while True:
         try:
+            settings = load_bot_settings()
+            if settings["paused"]:
+                print("[main] пауза — жду /resume (проверка каждые 30 сек)...")
+                interruptible_sleep(30)
+                continue
+
             scan_all_markets()
         except Exception as exc:
             print(f"[ошибка] цикл сканирования: {exc}")
 
         try:
-            sleep_seconds = seconds_until_next_hourly_candle()
-            print(f"\nОжидание {sleep_seconds:.0f} сек до следующей часовой свечи...")
-            time.sleep(sleep_seconds)
+            settings = load_bot_settings()
+            if settings["paused"]:
+                continue
+            sleep_seconds = seconds_until_next_selected_candles(settings["signal_tfs"])
+            print(
+                f"\nОжидание {sleep_seconds:.0f} сек до следующей свечи "
+                f"({', '.join(settings['signal_tfs'])})..."
+            )
+            interruptible_sleep(sleep_seconds)
         except Exception as exc:
             print(f"[ошибка] умный сон: {exc}; пауза 60 сек")
-            time.sleep(60)
+            interruptible_sleep(60)
+
+
+if __name__ == "__main__":
+    run_bot()
