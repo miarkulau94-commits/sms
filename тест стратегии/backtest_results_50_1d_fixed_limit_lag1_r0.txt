@@ -1,0 +1,107 @@
+universe=cmc200 tag=50 suffix=fixed_limit_lag1_r0 top_n=50 compound=False position_pct=1.0 deposit=$0 pivot=6/0 entry_delay=1 limit_entry=True
+============================================================
+BACKTEST SMS + Breakout | TF=1d | FIXED SIZE
+Pivot L/R = 6/0 | position = $200 | fee RT = 0.05% | slip = 0.10% | max hold = 10 bars | top = 50
+Сигнал: 1d | старшие тренды (снайпер): —
+alert delay = 1 bars (Entry/SL/TP как в боте)
+вход: ЛИМИТ по Entry бота только ПОСЛЕ алерта
+============================================================
+
+--- Общая статистика ---
+Сделок:           74 (снайпер: 0)
+Прибыльных:       45
+Убыточных:        29
+В ноль:           0
+Winrate:          60.81%
+
+--- Финансы (фикс. размер) ---
+Размер позиции:   $200.00
+Общая прибыль:    $-30.15
+Средняя сделка:   $-0.41
+Profit Factor:    0.853
+Max Drawdown:     $77.03
+
+--- SMS ---
+Сделок: 69 | WR 60.87% | Net $14.14 | PF 1.094
+
+--- Breakout ---
+Сделок: 5 | WR 60.00% | Net $-44.29 | PF 0.209
+
+--- Сделки ---
+time                   tf  type      dir      snip  symbol                        pnl res     
+2026-09-03 00:00:00    1d  SMS       bearish  N     AAVE/USDT:USDT           -13.6666 loss    
+2026-09-03 00:00:00    1d  SMS       bearish  N     ASTER/USDT:USDT           -6.1420 loss    
+2026-09-04 00:00:00    1d  SMS       bearish  N     XRP/USDT:USDT              3.9000 win     
+2026-09-08 00:00:00    1d  SMS       bearish  N     XLM/USDT:USDT              3.9000 win     
+2026-09-10 00:00:00    1d  SMS       bearish  N     PUMP/USDT:USDT             3.9000 win     
+2026-09-11 00:00:00    1d  SMS       bullish  N     BTC/USDT:USDT              3.9000 win     
+2026-09-11 00:00:00    1d  SMS       bullish  N     BNB/USDT:USDT              3.9000 win     
+2026-09-11 00:00:00    1d  SMS       bullish  N     XRP/USDT:USDT              3.9000 win     
+2026-09-11 00:00:00    1d  SMS       bullish  N     DOGE/USDT:USDT             3.9000 win     
+2026-09-11 00:00:00    1d  SMS       bullish  N     ADA/USDT:USDT              3.9000 win     
+2026-09-11 00:00:00    1d  SMS       bullish  N     UNI/USDT:USDT              3.9000 win     
+2026-09-11 00:00:00    1d  SMS       bullish  N     ONDO/USDT:USDT             3.9000 win     
+2026-09-18 00:00:00    1d  SMS       bearish  N     BCH/USDT:USDT             -6.6615 loss    
+2026-09-18 00:00:00    1d  SMS       bearish  N     1000PEPE/USDT:USDT        -5.0193 loss    
+2026-09-18 00:00:00    1d  SMS       bearish  N     ONDO/USDT:USDT            -4.1613 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     BTC/USDT:USDT             -1.7628 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     ETH/USDT:USDT             -3.1517 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     BNB/USDT:USDT             -2.4556 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     LINK/USDT:USDT            -3.6469 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     ADA/USDT:USDT             -3.0898 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     LTC/USDT:USDT             -0.7757 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     HBAR/USDT:USDT            -2.5253 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     TAO/USDT:USDT             -2.7508 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     ICP/USDT:USDT             -2.0410 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     DOT/USDT:USDT              3.9000 win     
+2026-09-19 00:00:00    1d  SMS       bearish  N     WLD/USDT:USDT            -11.1319 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     ETC/USDT:USDT             -2.4898 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     JUP/USDT:USDT             -6.0897 loss    
+2026-09-19 00:00:00    1d  SMS       bearish  N     KAS/USDT:USDT             -1.3961 loss    
+2026-09-22 00:00:00    1d  Breakout  bullish  N     XMR/USDT:USDT            -20.2678 loss    
+2026-09-26 00:00:00    1d  Breakout  bullish  N     NEAR/USDT:USDT             3.9000 win     
+2026-09-26 00:00:00    1d  Breakout  bullish  N     ICP/USDT:USDT              3.9000 win     
+2026-09-29 00:00:00    1d  SMS       bullish  N     HYPE/USDT:USDT            -3.0216 loss    
+2026-09-29 00:00:00    1d  SMS       bullish  N     ARB/USDT:USDT              3.9000 win     
+2026-10-01 00:00:00    1d  SMS       bearish  N     BTC/USDT:USDT             -5.3801 loss    
+2026-10-01 00:00:00    1d  SMS       bearish  N     ASTER/USDT:USDT            3.9000 win     
+2026-10-03 00:00:00    1d  SMS       bullish  N     XRP/USDT:USDT              3.9000 win     
+2026-10-08 00:00:00    1d  SMS       bullish  N     HBAR/USDT:USDT            -2.7584 loss    
+2026-10-08 00:00:00    1d  SMS       bullish  N     ASTER/USDT:USDT           -4.6085 loss    
+2026-10-08 00:00:00    1d  Breakout  bullish  N     PUMP/USDT:USDT           -35.7178 loss    
+2026-10-16 00:00:00    1d  SMS       bullish  N     DOT/USDT:USDT              3.9000 win     
+2026-10-17 00:00:00    1d  SMS       bearish  N     TRX/USDT:USDT              3.9000 win     
+2026-10-20 00:00:00    1d  SMS       bearish  N     MORPHO/USDT:USDT           3.9000 win     
+2026-10-20 00:00:00    1d  SMS       bearish  N     ARB/USDT:USDT              3.9000 win     
+2026-10-21 00:00:00    1d  SMS       bearish  N     WLD/USDT:USDT              3.9000 win     
+2026-10-22 00:00:00    1d  SMS       bearish  N     BTC/USDT:USDT              3.9000 win     
+2026-10-22 00:00:00    1d  SMS       bearish  N     BNB/USDT:USDT              3.9000 win     
+2026-10-22 00:00:00    1d  SMS       bearish  N     SOL/USDT:USDT              3.9000 win     
+2026-10-22 00:00:00    1d  SMS       bearish  N     ZEC/USDT:USDT              3.9000 win     
+2026-10-22 00:00:00    1d  SMS       bearish  N     DOGE/USDT:USDT             3.9000 win     
+2026-10-22 00:00:00    1d  SMS       bearish  N     LINK/USDT:USDT             3.9000 win     
+2026-10-22 00:00:00    1d  SMS       bearish  N     NEAR/USDT:USDT             3.9000 win     
+2026-10-22 00:00:00    1d  SMS       bearish  N     BCH/USDT:USDT              3.9000 win     
+2026-10-22 00:00:00    1d  SMS       bearish  N     LTC/USDT:USDT              3.9000 win     
+2026-10-22 00:00:00    1d  SMS       bearish  N     UNI/USDT:USDT              3.9000 win     
+2026-10-22 00:00:00    1d  SMS       bearish  N     ETC/USDT:USDT              3.9000 win     
+2026-10-22 00:00:00    1d  SMS       bearish  N     KAS/USDT:USDT              3.9000 win     
+2026-10-23 00:00:00    1d  SMS       bearish  N     M/USDT:USDT              -23.6009 loss    
+2026-10-27 00:00:00    1d  SMS       bearish  N     QNT/USDT:USDT              3.9000 win     
+2026-10-30 00:00:00    1d  SMS       bearish  N     XMR/USDT:USDT              3.9000 win     
+2026-10-30 00:00:00    1d  SMS       bullish  N     VVV/USDT:USDT             -0.8400 loss    
+2026-10-30 00:00:00    1d  SMS       bullish  N     ASTER/USDT:USDT            3.9000 win     
+2026-10-31 00:00:00    1d  SMS       bullish  N     BCH/USDT:USDT            -21.2080 loss    
+2026-11-02 00:00:00    1d  SMS       bearish  N     AAVE/USDT:USDT             3.9000 win     
+2026-11-03 00:00:00    1d  SMS       bullish  N     ZEC/USDT:USDT              3.9000 win     
+2026-11-03 00:00:00    1d  SMS       bullish  N     BTW/USDT:USDT              3.9000 win     
+2026-11-06 00:00:00    1d  SMS       bullish  N     HYPE/USDT:USDT             3.9000 win     
+2026-11-07 00:00:00    1d  SMS       bearish  N     ZEC/USDT:USDT              3.9000 win     
+2026-11-10 00:00:00    1d  SMS       bearish  N     ARB/USDT:USDT              3.9000 win     
+2026-11-12 00:00:00    1d  SMS       bullish  N     1000PEPE/USDT:USDT        -0.9765 loss    
+2026-11-18 00:00:00    1d  SMS       bearish  N     VVV/USDT:USDT             -8.3080 loss    
+2026-11-23 00:00:00    1d  Breakout  bullish  N     PIEVERSE/USDT:USDT         3.9000 win     
+2026-11-24 00:00:00    1d  SMS       bearish  N     TAO/USDT:USDT              3.9000 win     
+2026-11-24 00:00:00    1d  SMS       bearish  N     ONDO/USDT:USDT             3.9000 win     
+
+============================================================
