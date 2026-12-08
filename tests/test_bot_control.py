@@ -54,6 +54,7 @@ def test_load_settings_default_when_missing(tmp_path, monkeypatch):
     assert got["pivot_left"] == 10
     assert got["pivot_right"] == 1
     assert got["sniper_sms_only"] is True
+    assert got["max_entry_deviation"] == pytest.approx(1.0)
 
 
 def test_load_settings_corrupt_json_returns_default(tmp_path, monkeypatch):
@@ -67,6 +68,7 @@ def test_load_settings_corrupt_json_returns_default(tmp_path, monkeypatch):
     assert got["pivot_left"] == bs.DEFAULT_PIVOT_LEFT
     assert got["pivot_right"] == bs.DEFAULT_PIVOT_RIGHT
     assert got["sniper_sms_only"] is True
+    assert got["max_entry_deviation"] == pytest.approx(1.0)
 
 
 def test_save_settings_normalizes_invalid_tfs(tmp_path, monkeypatch):
@@ -86,6 +88,17 @@ def test_normalize_pivot_clamps():
     assert bs.normalize_pivot_right(0) == 1
     assert bs.normalize_pivot_right(99) == 10
     assert bs.normalize_pivot_right(None) == 1
+
+
+def test_normalize_max_entry_deviation_pct():
+    assert bs.normalize_max_entry_deviation_pct(1.5) == pytest.approx(1.5)
+    assert bs.normalize_max_entry_deviation_pct(0.01) == pytest.approx(0.1)
+    assert bs.normalize_max_entry_deviation_pct(99) == pytest.approx(5.0)
+    assert bs.normalize_max_entry_deviation_pct("x") == pytest.approx(1.0)
+    assert bs.entry_deviation_exceeded(100.0, 101.0, 1.0) is False
+    assert bs.entry_deviation_exceeded(100.0, 102.0, 1.0) is True
+    assert bs.entry_deviation_exceeded(100.0, 99.0, 1.0) is False
+    assert bs.entry_deviation_exceeded(100.0, 98.0, 1.0) is True
 
 
 def test_load_old_settings_without_pivots_gets_defaults(tmp_path, monkeypatch):
@@ -270,6 +283,10 @@ def test_apply_pause_resume_mode_pivots(tmp_path, monkeypatch):
     assert bs.load_bot_settings()["pivot_left"] == 8
     assert bs.load_bot_settings()["pivot_right"] == 2
 
+    msg = bs._apply_confirmed_action("deviation", {"max_entry_deviation": 1.5})
+    assert "1.5" in msg
+    assert bs.load_bot_settings()["max_entry_deviation"] == pytest.approx(1.5)
+
     assert "Неизвестное" in bs._apply_confirmed_action("nope", {})
 
 
@@ -307,13 +324,14 @@ def test_bot_menu_commands_list():
         "mode_4h1d",
         "mode_all",
         "pivots",
+        "deviation",
         "help",
     ]
     assert bs.DEFAULT_PIVOT_LEFT == 10
     assert bs.DEFAULT_PIVOT_RIGHT == 1
     for item in bs.BOT_MENU_COMMANDS:
         assert 3 <= len(item["description"]) <= 256
-        assert any(ch in item["description"] for ch in "📊⏸▶️⏱📐❓")
+        assert any(ch in item["description"] for ch in "📊⏸▶️⏱📐📏❓")
 
 
 def test_bot_menu_descriptions_have_hints():
@@ -328,6 +346,7 @@ def test_bot_menu_descriptions_have_hints():
     assert "4h" in by_cmd["mode_4h1d"] and "1d" in by_cmd["mode_4h1d"]
     assert "1h" in by_cmd["mode_all"]
     assert "10/1" in by_cmd["pivots"] or "10 / 1" in by_cmd["pivots"]
+    assert "Entry" in by_cmd["deviation"] or "отклон" in by_cmd["deviation"].lower()
     assert "Справка" in by_cmd["help"]
     # чужих команд в меню быть не должно
     assert not {"long", "trap", "fundneg", "fundpos", "set", "reset"} & set(by_cmd)
@@ -361,16 +380,24 @@ def test_status_and_help_text(monkeypatch):
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
-        lambda: {"paused": True, "signal_tfs": ["4h"], "pivot_left": 6, "pivot_right": 1},
+        lambda: {
+            "paused": True,
+            "signal_tfs": ["4h"],
+            "pivot_left": 6,
+            "pivot_right": 1,
+            "max_entry_deviation": 1.5,
+        },
     )
     monkeypatch.setattr(bs, "seconds_until_next_selected_candles", lambda *_a, **_k: 120.0)
     st = bs._settings_status_text()
     assert "паузе" in st.lower() or "⏸" in st
     assert "4h" in st
     assert "Left=<b>6</b>" in st and "Right=<b>1</b>" in st
+    assert "Отклонение от Entry: <b>1.5%</b>" in st
     help_t = bs._help_text()
     assert "/pause" in help_t and "Подтвердить" in help_t
     assert "/pivots" in help_t
+    assert "/deviation" in help_t
     assert "☰ Меню" in help_t or "Меню" in help_t
 
 
@@ -453,6 +480,38 @@ def test_menu_mode_commands_ask_confirm(monkeypatch):
     assert asked[1][0] == "resume"
     assert asked[2] == ("mode", {"tfs": ["4h", "1d"]})
     assert asked[3] == ("pivots", {"left": 8, "right": 2})
+
+
+def test_deviation_command_show_and_confirm(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setattr(bs, "_pending_confirm", {})
+    sent = []
+    asked = []
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {
+            "paused": False,
+            "signal_tfs": ["1h", "4h"],
+            "max_entry_deviation": 1.0,
+        },
+    )
+    monkeypatch.setattr(bs, "_tg_send", lambda *a, **k: sent.append(a[1]))
+    monkeypatch.setattr(
+        bs,
+        "_ask_confirm",
+        lambda chat_id, action, title, payload=None: asked.append((action, payload)),
+    )
+
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/deviation"})
+    assert sent and "1.0%" in sent[0]
+    assert "/deviation 1.5" in sent[0]
+
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/deviation 1.5"})
+    assert asked == [("deviation", {"max_entry_deviation": 1.5})]
+
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/entry_dev 0.05"})
+    assert "вне диапазона" in sent[-1].lower() or "диапазон" in sent[-1].lower()
 
 
 def test_pivots_wizard_left_then_right(monkeypatch):
@@ -701,6 +760,47 @@ def test_scan_skips_when_paused(monkeypatch):
     get_syms.assert_not_called()
 
 
+def test_scan_skips_when_entry_deviation_too_large(monkeypatch):
+    monkeypatch.setattr(bs, "last_signal_time", {})
+    monkeypatch.setattr(bs, "paused_symbols", {})
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {
+            "paused": False,
+            "signal_tfs": ["4h"],
+            "pivot_left": 6,
+            "pivot_right": 1,
+            "sniper_sms_only": False,
+            "max_entry_deviation": 1.0,
+        },
+    )
+    df = make_ohlcv(n=60)
+    # цена далеко от entry
+    df = df.copy()
+    df.loc[df.index[-1], "close"] = 120.0
+    sig = {
+        "symbol": "BTC/USDT:USDT",
+        "signal_type": "SMS",
+        "direction": "bullish",
+        "entry": 100.0,
+        "stop": 95.0,
+        "tp": 110.0,
+        "timestamp": df["timestamp"].iloc[-1],
+        "volume": 1.0,
+    }
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=["BTC/USDT:USDT"]), patch(
+        "bingx_scanner.update_data", return_value=df
+    ), patch("bingx_scanner.find_sms_signals", return_value=[sig]), patch(
+        "bingx_scanner.find_breaker_signals", return_value=[]
+    ), patch("bingx_scanner.get_trend", return_value="bullish"), patch(
+        "bingx_scanner.send_telegram_alert", return_value=True
+    ) as send, patch("bingx_scanner.rate_limit_sleep"):
+        bs.scan_all_markets(MagicMock())
+    send.assert_not_called()
+    assert "BTC/USDT:USDT" not in bs.last_signal_time
+
+
 def test_scan_searches_selected_4h_only(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(bs, "paused_symbols", {})
@@ -715,13 +815,14 @@ def test_scan_searches_selected_4h_only(monkeypatch):
         },
     )
     df = make_ohlcv(n=60)
+    px = float(df["close"].iloc[-1])
     sig = {
         "symbol": "BTC/USDT:USDT",
         "signal_type": "SMS",
         "direction": "bullish",
-        "entry": 1.0,
-        "stop": 0.9,
-        "tp": 1.1,
+        "entry": px,
+        "stop": px * 0.99,
+        "tp": px * 1.01,
         "timestamp": df["timestamp"].iloc[-1],
         "volume": 1.0,
     }
@@ -786,13 +887,14 @@ def test_scan_1h_sniper_false_when_4h_mismatch(monkeypatch):
         lambda: {"paused": False, "signal_tfs": ["1h"], "sniper_sms_only": False},
     )
     df = make_ohlcv(n=60)
+    px = float(df["close"].iloc[-1])
     sig = {
         "symbol": "BTC/USDT:USDT",
         "signal_type": "SMS",
         "direction": "bullish",
-        "entry": 1.0,
-        "stop": 0.9,
-        "tp": 1.1,
+        "entry": px,
+        "stop": px * 0.99,
+        "tp": px * 1.01,
         "timestamp": df["timestamp"].iloc[-1],
         "volume": 1.0,
     }
@@ -824,6 +926,7 @@ def test_scan_multi_tf_prefers_sniper(monkeypatch):
         },
     )
     df = make_ohlcv(n=60)
+    px = float(df["close"].iloc[-1])
     calls = {"n": 0}
 
     def sms(df_arg, symbol="", **_k):
@@ -834,9 +937,9 @@ def test_scan_multi_tf_prefers_sniper(monkeypatch):
                 "symbol": symbol,
                 "signal_type": "SMS",
                 "direction": "bullish",
-                "entry": 1.0,
-                "stop": 0.9,
-                "tp": 1.1,
+                "entry": px,
+                "stop": px * 0.99,
+                "tp": px * 1.01,
                 "timestamp": df["timestamp"].iloc[-2],
                 "volume": 1.0,
             }]
@@ -845,9 +948,9 @@ def test_scan_multi_tf_prefers_sniper(monkeypatch):
             "symbol": symbol,
             "signal_type": "SMS",
             "direction": "bearish",
-            "entry": 2.0,
-            "stop": 2.1,
-            "tp": 1.9,
+            "entry": px,
+            "stop": px * 1.01,
+            "tp": px * 0.99,
             "timestamp": df["timestamp"].iloc[-1],
             "volume": 1.0,
         }]

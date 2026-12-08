@@ -54,13 +54,14 @@ def test_scan_sends_sms_and_sets_cooldown(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(bs, "paused_symbols", {})
     df = make_ohlcv(n=60)
+    px = float(df["close"].iloc[-1])
     sig = {
         "symbol": "BTC/USDT:USDT",
         "signal_type": "SMS",
         "direction": "bullish",
-        "entry": 1.0,
-        "stop": 0.9,
-        "tp": 1.1,
+        "entry": px,
+        "stop": px * 0.99,
+        "tp": px * 1.01,
         "timestamp": df["timestamp"].iloc[-1],
         "volume": 1.0,
     }
@@ -100,13 +101,14 @@ def test_scan_default_settings_uses_1h(monkeypatch):
         lambda: {"paused": False, "signal_tfs": ["1h"]},
     )
     df = make_ohlcv(n=60)
+    px = float(df["close"].iloc[-1])
     sig = {
         "symbol": "BTC/USDT:USDT",
         "signal_type": "SMS",
         "direction": "bullish",
-        "entry": 1.0,
-        "stop": 0.9,
-        "tp": 1.1,
+        "entry": px,
+        "stop": px * 0.99,
+        "tp": px * 1.01,
         "timestamp": df["timestamp"].iloc[-1],
         "volume": 1.0,
     }

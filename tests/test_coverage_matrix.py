@@ -54,6 +54,8 @@ PROJECT_SCANNER_API = [
     "normalize_signal_tfs",
     "normalize_pivot_left",
     "normalize_pivot_right",
+    "normalize_max_entry_deviation_pct",
+    "entry_deviation_exceeded",
     "_default_settings",
     "load_bot_settings",
     "save_bot_settings",
@@ -247,11 +249,12 @@ def test_bot_menu_commands_include_pivots_and_modes():
         "mode_4h1d",
         "mode_all",
         "pivots",
+        "deviation",
         "help",
     } <= cmds
     # визуальные подсказки в description
     assert all(
-        any(ch in c["description"] for ch in "📊⏸▶️⏱📐❓")
+        any(ch in c["description"] for ch in "📊⏸▶️⏱📐📏❓")
         for c in bs.BOT_MENU_COMMANDS
     )
 

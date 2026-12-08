@@ -56,6 +56,8 @@ REQUIRED_SCANNER_FUNCS = [
     "normalize_signal_tfs",
     "normalize_pivot_left",
     "normalize_pivot_right",
+    "normalize_max_entry_deviation_pct",
+    "entry_deviation_exceeded",
     "_default_settings",
     "load_bot_settings",
     "save_bot_settings",
@@ -319,13 +321,14 @@ def test_scan_sends_breakout(monkeypatch):
         },
     )
     df = make_ohlcv(n=60)
+    px = float(df["close"].iloc[-1])
     sig = {
         "symbol": "ETH/USDT:USDT",
         "signal_type": "Breakout",
         "direction": "bearish",
-        "entry": 1.0,
-        "stop": 1.1,
-        "tp": 0.98,
+        "entry": px,
+        "stop": px * 1.01,
+        "tp": px * 0.98,
         "timestamp": df["timestamp"].iloc[-1],
         "volume": 1.0,
     }

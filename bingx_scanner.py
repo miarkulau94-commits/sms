@@ -47,6 +47,24 @@ DEFAULT_PIVOT_LEFT = 10
 DEFAULT_PIVOT_RIGHT = 1
 PIVOT_LEFT_MIN, PIVOT_LEFT_MAX = 1, 20
 PIVOT_RIGHT_MIN, PIVOT_RIGHT_MAX = 1, 10
+# max_entry_deviation в настройках — в процентах (1.0 = 1%); .env MAX_ENTRY_DEVIATION — доля (0.01)
+MAX_ENTRY_DEVIATION_PCT_MIN, MAX_ENTRY_DEVIATION_PCT_MAX = 0.1, 5.0
+
+
+def _default_max_entry_deviation_pct() -> float:
+    """Fallback из .env (доля) → проценты; иначе 1.0%."""
+    try:
+        frac = float(os.getenv("MAX_ENTRY_DEVIATION", "0.01"))
+    except (TypeError, ValueError):
+        frac = 0.01
+    pct = frac * 100.0
+    return max(
+        MAX_ENTRY_DEVIATION_PCT_MIN,
+        min(MAX_ENTRY_DEVIATION_PCT_MAX, pct),
+    )
+
+
+DEFAULT_MAX_ENTRY_DEVIATION_PCT = _default_max_entry_deviation_pct()
 
 DEFAULT_BOT_SETTINGS: dict = {
     "paused": False,
@@ -55,6 +73,7 @@ DEFAULT_BOT_SETTINGS: dict = {
     "pivot_right": DEFAULT_PIVOT_RIGHT,
     # только снайперский SMS (без обычных SMS и без Breakout)
     "sniper_sms_only": True,
+    "max_entry_deviation": DEFAULT_MAX_ENTRY_DEVIATION_PCT,
 }
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
@@ -856,6 +875,31 @@ def normalize_pivot_right(value) -> int:
     return max(PIVOT_RIGHT_MIN, min(PIVOT_RIGHT_MAX, v))
 
 
+def normalize_max_entry_deviation_pct(value) -> float:
+    """Значение в процентах (0.1…5.0)."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return float(DEFAULT_MAX_ENTRY_DEVIATION_PCT)
+    return max(
+        MAX_ENTRY_DEVIATION_PCT_MIN,
+        min(MAX_ENTRY_DEVIATION_PCT_MAX, v),
+    )
+
+
+def entry_deviation_exceeded(entry: float, price: float, max_pct: float) -> bool:
+    """True, если |price-entry|/entry > max_pct/100."""
+    try:
+        e = float(entry)
+        p = float(price)
+        lim = float(max_pct) / 100.0
+    except (TypeError, ValueError):
+        return True
+    if e <= 0 or p <= 0 or lim < 0:
+        return True
+    return abs(p - e) / e > lim
+
+
 def _default_settings() -> dict:
     return {
         "paused": bool(DEFAULT_BOT_SETTINGS["paused"]),
@@ -863,6 +907,11 @@ def _default_settings() -> dict:
         "pivot_left": int(DEFAULT_BOT_SETTINGS["pivot_left"]),
         "pivot_right": int(DEFAULT_BOT_SETTINGS["pivot_right"]),
         "sniper_sms_only": bool(DEFAULT_BOT_SETTINGS["sniper_sms_only"]),
+        "max_entry_deviation": float(
+            normalize_max_entry_deviation_pct(
+                DEFAULT_BOT_SETTINGS["max_entry_deviation"]
+            )
+        ),
     }
 
 
@@ -888,6 +937,12 @@ def load_bot_settings() -> dict:
                                 DEFAULT_BOT_SETTINGS["sniper_sms_only"],
                             )
                         ),
+                        "max_entry_deviation": normalize_max_entry_deviation_pct(
+                            raw.get(
+                                "max_entry_deviation",
+                                DEFAULT_BOT_SETTINGS["max_entry_deviation"],
+                            )
+                        ),
                     }
         except Exception as exc:
             print(f"[warn] load_bot_settings: {exc}")
@@ -909,6 +964,12 @@ def save_bot_settings(settings: dict) -> dict:
             settings.get(
                 "sniper_sms_only",
                 DEFAULT_BOT_SETTINGS["sniper_sms_only"],
+            )
+        ),
+        "max_entry_deviation": normalize_max_entry_deviation_pct(
+            settings.get(
+                "max_entry_deviation",
+                DEFAULT_BOT_SETTINGS["max_entry_deviation"],
             )
         ),
     }
@@ -1079,6 +1140,12 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
             trend_1d = get_trend(df_1d, left=pivot_left, right=pivot_right)
 
             sniper_sms_only = bool(settings.get("sniper_sms_only", True))
+            max_dev_pct = normalize_max_entry_deviation_pct(
+                settings.get(
+                    "max_entry_deviation",
+                    DEFAULT_BOT_SETTINGS["max_entry_deviation"],
+                )
+            )
             signals: list[dict] = []
             for tf in signal_tfs:
                 df_tf = dfs[tf]
@@ -1142,6 +1209,22 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 stype = sig.get("signal_type", "")
                 if stype not in ("SMS", "Breakout"):
                     print(f"[skip] неизвестный тип сигнала: {stype}")
+                    continue
+
+                sig_tf = str(sig.get("timeframe", signal_tfs[0]))
+                df_price = dfs.get(sig_tf)
+                if df_price is None or df_price.empty:
+                    print(f"[skip] нет цены для проверки Entry: {symbol} {sig_tf}")
+                    continue
+                price_now = float(df_price["close"].iloc[-1])
+                entry = float(sig.get("entry", 0))
+                if entry_deviation_exceeded(entry, price_now, max_dev_pct):
+                    dev_pct = abs(price_now - entry) / entry * 100.0 if entry else 0.0
+                    print(
+                        f"[skip] отклонение от Entry {dev_pct:.2f}% > "
+                        f"{max_dev_pct:.1f}%: {symbol} price={price_now:.6g} "
+                        f"entry={entry:.6g}"
+                    )
                     continue
 
                 _print_signal(sig)
@@ -1327,6 +1410,7 @@ BOT_MENU_COMMANDS: list[dict[str, str]] = [
     {"command": "mode_4h1d", "description": "⏱ Поиск на 4h + 1d вместе"},
     {"command": "mode_all", "description": "⏱ Поиск на всех ТФ: 1h+4h+1d"},
     {"command": "pivots", "description": "📐 Пивоты Left/Right (дефолт 10/1)"},
+    {"command": "deviation", "description": "📏 Отклонение от Entry (макс. %)"},
     {"command": "help", "description": "❓ Справка по командам и подтверждению"},
 ]
 
@@ -1494,6 +1578,9 @@ def _settings_status_text() -> str:
     right = normalize_pivot_right(s.get("pivot_right", DEFAULT_PIVOT_RIGHT))
     sniper_only = bool(s.get("sniper_sms_only", True))
     alert_mode = "только снайпер SMS" if sniper_only else "SMS + Breakout (все)"
+    max_dev = normalize_max_entry_deviation_pct(
+        s.get("max_entry_deviation", DEFAULT_MAX_ENTRY_DEVIATION_PCT)
+    )
     sleep_s = seconds_until_next_selected_candles(s.get("signal_tfs"))
     return (
         f"<b>Статус бота</b>\n"
@@ -1501,6 +1588,7 @@ def _settings_status_text() -> str:
         f"Поиск сигналов: <b>{html.escape(tfs)}</b>\n"
         f"Алерты: <b>{html.escape(alert_mode)}</b>\n"
         f"Pivot: Left=<b>{left}</b> Right=<b>{right}</b>\n"
+        f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
         f"Данные качаются: 1h, 4h, 1d\n"
         f"До следующего скана (по выбранным ТФ): ~{sleep_s / 60:.0f} мин\n"
         f"Снайпер: 1h→4h+1d; 4h→1d; 1d→без фильтра"
@@ -1527,6 +1615,9 @@ def _help_text() -> str:
         "<b>Пивоты</b>\n"
         "📐 /pivots — мастер Left → Right\n"
         "   или сразу: <code>/pivots 10 1</code> (дефолт бота)\n\n"
+        "<b>Entry</b>\n"
+        "📏 /deviation — макс. отклонение цены от Entry\n"
+        "   пример: <code>/deviation 1.5</code> (0.1…5.0%)\n\n"
         "⚠️ Смена настроек — только после «✅ Подтвердить» (60 сек).\n"
         "💾 CSV 1h/4h/1d качаются всегда; в меню меняется поиск и пивоты."
     )
@@ -1583,6 +1674,14 @@ def _apply_confirmed_action(action: str, payload: dict) -> str:
         save_bot_settings(settings)
         request_wake()
         return f"📐 Pivot Left=<b>{left}</b> Right=<b>{right}</b>"
+    if action == "deviation":
+        pct = normalize_max_entry_deviation_pct(
+            payload.get("max_entry_deviation", DEFAULT_MAX_ENTRY_DEVIATION_PCT)
+        )
+        settings["max_entry_deviation"] = pct
+        save_bot_settings(settings)
+        request_wake()
+        return f"📏 Отклонение от Entry: <b>{pct:.1f}%</b>"
     return "Неизвестное действие."
 
 
@@ -1647,6 +1746,47 @@ def handle_telegram_message(msg: dict) -> None:
             _ask_pivots_confirm(chat_id, left, right)
             return
         _start_pivots_setup(chat_id)
+        return
+
+    if cmd in ("/deviation", "/entry_dev"):
+        parts = text.split()
+        s = load_bot_settings()
+        current = normalize_max_entry_deviation_pct(
+            s.get("max_entry_deviation", DEFAULT_MAX_ENTRY_DEVIATION_PCT)
+        )
+        if len(parts) < 2:
+            _tg_send(
+                chat_id,
+                f"Текущее отклонение от Entry: <b>{current:.1f}%</b>.\n"
+                f"Чтобы изменить, отправь: <code>/deviation 1.5</code>\n"
+                f"(допустимо {MAX_ENTRY_DEVIATION_PCT_MIN}…{MAX_ENTRY_DEVIATION_PCT_MAX})",
+            )
+            return
+        try:
+            raw_pct = float(parts[1].replace(",", "."))
+        except ValueError:
+            _tg_send(
+                chat_id,
+                "Нужно число, например <code>/deviation 1.5</code> "
+                f"(от {MAX_ENTRY_DEVIATION_PCT_MIN} до {MAX_ENTRY_DEVIATION_PCT_MAX}).",
+            )
+            return
+        if not (
+            MAX_ENTRY_DEVIATION_PCT_MIN <= raw_pct <= MAX_ENTRY_DEVIATION_PCT_MAX
+        ):
+            _tg_send(
+                chat_id,
+                f"Значение вне диапазона: нужно "
+                f"{MAX_ENTRY_DEVIATION_PCT_MIN}…{MAX_ENTRY_DEVIATION_PCT_MAX}%.",
+            )
+            return
+        pct = normalize_max_entry_deviation_pct(raw_pct)
+        _ask_confirm(
+            chat_id,
+            "deviation",
+            f"Установить отклонение от Entry: <b>{pct:.1f}%</b>?",
+            payload={"max_entry_deviation": pct},
+        )
         return
 
     mode_cmds = {
