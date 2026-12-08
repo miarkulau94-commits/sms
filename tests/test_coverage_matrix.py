@@ -56,6 +56,7 @@ PROJECT_SCANNER_API = [
     "normalize_pivot_right",
     "normalize_max_entry_deviation_pct",
     "entry_deviation_exceeded",
+    "fetch_last_price",
     "_default_settings",
     "load_bot_settings",
     "save_bot_settings",

@@ -47,17 +47,25 @@ DEFAULT_PIVOT_LEFT = 10
 DEFAULT_PIVOT_RIGHT = 1
 PIVOT_LEFT_MIN, PIVOT_LEFT_MAX = 1, 20
 PIVOT_RIGHT_MIN, PIVOT_RIGHT_MAX = 1, 10
-# max_entry_deviation в настройках — в процентах (1.0 = 1%); .env MAX_ENTRY_DEVIATION — доля (0.01)
+# max_entry_deviation в настройках — в процентах (1.0 = 1%); константа/env — доля (0.01 = 1%)
 MAX_ENTRY_DEVIATION_PCT_MIN, MAX_ENTRY_DEVIATION_PCT_MAX = 0.1, 5.0
 
 
-def _default_max_entry_deviation_pct() -> float:
-    """Fallback из .env (доля) → проценты; иначе 1.0%."""
+def _env_max_entry_deviation_frac() -> float:
     try:
         frac = float(os.getenv("MAX_ENTRY_DEVIATION", "0.01"))
     except (TypeError, ValueError):
         frac = 0.01
-    pct = frac * 100.0
+    # 0.1% … 5% в долях
+    return max(0.001, min(0.05, frac))
+
+
+MAX_ENTRY_DEVIATION = _env_max_entry_deviation_frac()
+
+
+def _default_max_entry_deviation_pct() -> float:
+    """Доля MAX_ENTRY_DEVIATION → проценты для bot_settings / Telegram."""
+    pct = MAX_ENTRY_DEVIATION * 100.0
     return max(
         MAX_ENTRY_DEVIATION_PCT_MIN,
         min(MAX_ENTRY_DEVIATION_PCT_MAX, pct),
@@ -900,6 +908,27 @@ def entry_deviation_exceeded(entry: float, price: float, max_pct: float) -> bool
     return abs(p - e) / e > lim
 
 
+def fetch_last_price(exchange, symbol: str) -> float | None:
+    """Текущая цена с биржи; None при ошибке API / пустом тикере."""
+    try:
+        ticker = exchange.fetch_ticker(symbol)
+        rate_limit_sleep()
+        if not isinstance(ticker, dict):
+            print(f"[skip] fetch_ticker: пустой ответ {symbol}")
+            return None
+        last = ticker.get("last")
+        if last is None:
+            last = ticker.get("close")
+        price = float(last)
+        if price <= 0:
+            print(f"[skip] fetch_ticker: нет last {symbol}")
+            return None
+        return price
+    except Exception as exc:
+        print(f"[skip] fetch_ticker ошибка: {symbol}: {exc}")
+        return None
+
+
 def _default_settings() -> dict:
     return {
         "paused": bool(DEFAULT_BOT_SETTINGS["paused"]),
@@ -1211,19 +1240,18 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     print(f"[skip] неизвестный тип сигнала: {stype}")
                     continue
 
-                sig_tf = str(sig.get("timeframe", signal_tfs[0]))
-                df_price = dfs.get(sig_tf)
-                if df_price is None or df_price.empty:
-                    print(f"[skip] нет цены для проверки Entry: {symbol} {sig_tf}")
+                entry = float(sig.get("entry", 0) or 0)
+                if entry <= 0:
+                    print(f"[skip] нет Entry в сигнале: {symbol}")
                     continue
-                price_now = float(df_price["close"].iloc[-1])
-                entry = float(sig.get("entry", 0))
-                if entry_deviation_exceeded(entry, price_now, max_dev_pct):
-                    dev_pct = abs(price_now - entry) / entry * 100.0 if entry else 0.0
+                current_price = fetch_last_price(ex, symbol)
+                if current_price is None:
+                    continue
+                max_dev_frac = max_dev_pct / 100.0
+                deviation = abs(current_price - entry) / entry
+                if deviation > max_dev_frac:
                     print(
-                        f"[skip] отклонение от Entry {dev_pct:.2f}% > "
-                        f"{max_dev_pct:.1f}%: {symbol} price={price_now:.6g} "
-                        f"entry={entry:.6g}"
+                        f"[skip] цена ушла от Entry на {deviation * 100:.2f}%: {symbol}"
                     )
                     continue
 

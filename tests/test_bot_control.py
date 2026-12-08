@@ -91,6 +91,7 @@ def test_normalize_pivot_clamps():
 
 
 def test_normalize_max_entry_deviation_pct():
+    assert bs.MAX_ENTRY_DEVIATION == pytest.approx(0.01)
     assert bs.normalize_max_entry_deviation_pct(1.5) == pytest.approx(1.5)
     assert bs.normalize_max_entry_deviation_pct(0.01) == pytest.approx(0.1)
     assert bs.normalize_max_entry_deviation_pct(99) == pytest.approx(5.0)
@@ -99,6 +100,22 @@ def test_normalize_max_entry_deviation_pct():
     assert bs.entry_deviation_exceeded(100.0, 102.0, 1.0) is True
     assert bs.entry_deviation_exceeded(100.0, 99.0, 1.0) is False
     assert bs.entry_deviation_exceeded(100.0, 98.0, 1.0) is True
+
+
+def test_fetch_last_price_ok_and_errors():
+    ex = MagicMock()
+    ex.fetch_ticker.return_value = {"last": 123.4}
+    with patch("bingx_scanner.rate_limit_sleep"):
+        assert bs.fetch_last_price(ex, "BTC/USDT:USDT") == pytest.approx(123.4)
+
+    ex.fetch_ticker.side_effect = RuntimeError("down")
+    with patch("bingx_scanner.rate_limit_sleep"):
+        assert bs.fetch_last_price(ex, "BTC/USDT:USDT") is None
+
+    ex.fetch_ticker.side_effect = None
+    ex.fetch_ticker.return_value = {"last": None, "close": None}
+    with patch("bingx_scanner.rate_limit_sleep"):
+        assert bs.fetch_last_price(ex, "BTC/USDT:USDT") is None
 
 
 def test_load_old_settings_without_pivots_gets_defaults(tmp_path, monkeypatch):
@@ -776,9 +793,6 @@ def test_scan_skips_when_entry_deviation_too_large(monkeypatch):
         },
     )
     df = make_ohlcv(n=60)
-    # цена далеко от entry
-    df = df.copy()
-    df.loc[df.index[-1], "close"] = 120.0
     sig = {
         "symbol": "BTC/USDT:USDT",
         "signal_type": "SMS",
@@ -794,6 +808,8 @@ def test_scan_skips_when_entry_deviation_too_large(monkeypatch):
     ), patch("bingx_scanner.find_sms_signals", return_value=[sig]), patch(
         "bingx_scanner.find_breaker_signals", return_value=[]
     ), patch("bingx_scanner.get_trend", return_value="bullish"), patch(
+        "bingx_scanner.fetch_last_price", return_value=120.0
+    ), patch(
         "bingx_scanner.send_telegram_alert", return_value=True
     ) as send, patch("bingx_scanner.rate_limit_sleep"):
         bs.scan_all_markets(MagicMock())
@@ -835,6 +851,8 @@ def test_scan_searches_selected_4h_only(monkeypatch):
     ), patch("bingx_scanner.find_sms_signals", side_effect=fake_sms) as sms, patch(
         "bingx_scanner.find_breaker_signals", return_value=[]
     ), patch("bingx_scanner.get_trend", return_value="bullish"), patch(
+        "bingx_scanner.fetch_last_price", return_value=px
+    ), patch(
         "bingx_scanner.send_telegram_alert", return_value=True
     ) as send, patch("bingx_scanner.rate_limit_sleep"):
         bs.scan_all_markets(MagicMock())
@@ -905,6 +923,8 @@ def test_scan_1h_sniper_false_when_4h_mismatch(monkeypatch):
     ), patch("bingx_scanner.find_sms_signals", return_value=[sig]), patch(
         "bingx_scanner.find_breaker_signals", return_value=[]
     ), patch("bingx_scanner.get_trend", side_effect=lambda *_a, **_k: next(trends)), patch(
+        "bingx_scanner.fetch_last_price", return_value=px
+    ), patch(
         "bingx_scanner.send_telegram_alert", return_value=True
     ) as send, patch("bingx_scanner.rate_limit_sleep"):
         bs.scan_all_markets(MagicMock())
@@ -963,6 +983,8 @@ def test_scan_multi_tf_prefers_sniper(monkeypatch):
     ), patch("bingx_scanner.find_sms_signals", side_effect=sms), patch(
         "bingx_scanner.find_breaker_signals", return_value=[]
     ), patch("bingx_scanner.get_trend", side_effect=lambda *_a, **_k: next(trends)), patch(
+        "bingx_scanner.fetch_last_price", return_value=px
+    ), patch(
         "bingx_scanner.send_telegram_alert", return_value=True
     ) as send, patch("bingx_scanner.rate_limit_sleep"):
         bs.scan_all_markets(MagicMock())

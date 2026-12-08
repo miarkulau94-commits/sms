@@ -58,6 +58,7 @@ REQUIRED_SCANNER_FUNCS = [
     "normalize_pivot_right",
     "normalize_max_entry_deviation_pct",
     "entry_deviation_exceeded",
+    "fetch_last_price",
     "_default_settings",
     "load_bot_settings",
     "save_bot_settings",
@@ -337,6 +338,8 @@ def test_scan_sends_breakout(monkeypatch):
     ), patch("bingx_scanner.find_sms_signals", return_value=[]), patch(
         "bingx_scanner.find_breaker_signals", return_value=[sig]
     ), patch("bingx_scanner.get_trend", return_value="bearish"), patch(
+        "bingx_scanner.fetch_last_price", return_value=px
+    ), patch(
         "bingx_scanner.send_telegram_alert", return_value=True
     ) as send, patch("bingx_scanner.rate_limit_sleep"):
         bs.scan_all_markets(MagicMock())

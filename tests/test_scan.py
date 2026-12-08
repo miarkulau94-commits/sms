@@ -71,6 +71,8 @@ def test_scan_sends_sms_and_sets_cooldown(monkeypatch):
     ), patch("bingx_scanner.find_sms_signals", return_value=[sig]), patch(
         "bingx_scanner.find_breaker_signals", return_value=[]
     ), patch("bingx_scanner.get_trend", return_value="bullish"), patch(
+        "bingx_scanner.fetch_last_price", return_value=px
+    ), patch(
         "bingx_scanner.send_telegram_alert", return_value=True
     ) as send, patch("bingx_scanner.rate_limit_sleep"):
         bs.scan_all_markets(ex)
@@ -117,6 +119,8 @@ def test_scan_default_settings_uses_1h(monkeypatch):
     ), patch("bingx_scanner.find_sms_signals", return_value=[sig]) as sms, patch(
         "bingx_scanner.find_breaker_signals", return_value=[]
     ), patch("bingx_scanner.get_trend", return_value="bullish"), patch(
+        "bingx_scanner.fetch_last_price", return_value=px
+    ), patch(
         "bingx_scanner.send_telegram_alert", return_value=True
     ) as send, patch("bingx_scanner.rate_limit_sleep"):
         bs.scan_all_markets(MagicMock())
