@@ -20,9 +20,9 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 | **4h** | направление = 1d |
 | **1d** | без старшего фильтра (только обычные) |
 
-Данные **всегда** качаются по 1h/4h/1d; в Telegram меняются ТФ поиска, пауза и пивоты.
+Данные **всегда** качаются по 1h/4h/1d; в Telegram меняются ТФ поиска, пауза, пивоты и лимит отклонения от Entry.
 
-**Пивоты по умолчанию:** Left = **6**, Right = **1** (настраиваются в Telegram).
+**Дефолт:** поиск **1h+4h**, алерты только **снайперский SMS**, пивоты **10/1**, отклонение Entry ≤ **1%** (тикер BingX).
 
 ## Telegram-управление
 
@@ -36,9 +36,9 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 | ⏸ `/pause` | стоп сканов (процесс жив) |
 | ▶️ `/resume` | снять паузу |
 | ⏱ `/mode_1h` `/mode_4h` `/mode_1d` | ТФ поиска + подсказка снайпера |
-| ⏱ `/mode_4h1d` `/mode_all` | комбинированные ТФ |
+| ⏱ `/mode_1h4h` `/mode_4h1d` `/mode_all` | 1h+4h (дефолт) / 4h+1d / все |
 | 📐 `/pivots` | Pivot Left/Right (дефолт **10/1**) |
-| 📏 `/deviation` | Макс. отклонение цены от Entry (%) |
+| 📏 `/deviation` | Макс. отклонение тикера от Entry (%) |
 | ❓ `/help` | справка |
 
 Настройки: `data/bot_settings.json` (не в git):
@@ -58,8 +58,9 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 
 1. Фоновый long-poll Telegram (меню / подтверждения).  
 2. Если не на паузе — скан всех USDT swap-пар (CSV 1h+4h+1d).  
-3. SMS/Breakout на **выбранных** ТФ с текущими Pivot L/R; антиспам 1 монета / 24ч.  
-4. **Умный сон** до ближайшей свечи среди выбранных ТФ **+ 60 сек**.  
+3. По умолчанию только **снайперский SMS** на выбранных ТФ; Pivot L/R; антиспам 1 монета / 24ч.  
+4. Перед алертом: `fetch_ticker.last` vs Entry — если отклонение > лимита, сигнал пропускается.  
+5. **Умный сон** до ближайшей свечи среди выбранных ТФ **+ 60 сек**.  
 
 Примеры сна: режим `1h`, сейчас 09:35 → **10:01**; режим `4h` → **12:01**; `1d` → **00:01** следующего дня.
 
@@ -81,6 +82,7 @@ cp .env.example .env   # Windows: copy .env.example .env
 ```
 TELEGRAM_TOKEN=...
 TELEGRAM_CHAT_ID=...
+MAX_ENTRY_DEVIATION=0.01
 ```
 
 ```bash
@@ -140,7 +142,7 @@ pytest -q
 | Telegram-алерты | `test_telegram.py` |
 | Скан рынков | `test_scan.py` |
 | Умный сон по ТФ | `test_sleep_cycle.py` |
-| Меню, пауза, mode, pivots, confirm | `test_bot_control.py` |
+| Меню, пауза, mode, pivots, deviation, confirm | `test_bot_control.py` |
 | Матрица API всего сканера + `run_bot` | `test_coverage_matrix.py` |
 | Глобальный smoke | `test_project_global.py` |
 | `send_history` / `test_history` | `test_history_scripts.py` |
@@ -157,7 +159,7 @@ pytest -q
 
 1. TradingView → график `BINGX:…USDT.P` (нужный ТФ, обычно **1H**).  
 2. Pine Editor → вставь весь код из файла → Save → Add to chart.  
-3. Пивоты по умолчанию **Left=6 / Right=1** (как у бота); меняй в настройках индикатора.  
+3. Пивоты по умолчанию **Left=10 / Right=1** (как у бота); меняй в настройках индикатора.  
 4. На графике: `SMS↑/↓`, `BRK↑/↓`, линии Entry/SL/TP, панель справа.
 
 Ссылка в Telegram-алерте: `https://www.tradingview.com/symbols/EWZSUSDT.P/?exchange=BINGX`
@@ -183,7 +185,9 @@ requirements.txt
 ## Антиспам и устойчивость
 
 - не чаще 1 алерта на монету за 24ч  
+- фильтр свежести Entry: тикер vs `sig['entry']` (`MAX_ENTRY_DEVIATION` / `/deviation`)  
 - ретраи `100410` / `109429`  
 - CSV удаляются только при реальном pause (`109415`)  
 - кэш pause-монет 24ч  
 - пауза из Telegram не убивает процесс (команды продолжают работать)  
+- отчёты бэктеста (`тест стратегии/backtest_results*`) локальные — в git не кладём без команды  

@@ -14,15 +14,20 @@ python "тест стратегии/backtest.py" --tf 4h --top 50
 python "тест стратегии/backtest.py" --universe cmc200 --tag 200 --file-suffix fixed --top 200 --tf 1d
 python "тест стратегии/backtest.py" --universe cmc200 --tag 200 --file-suffix fixed --top 200 --tf 4h
 python "тест стратегии/backtest.py" --universe cmc200 --tag 200 --file-suffix fixed --top 200 --tf 1h
+
+# как дефолт бота: только SMS + снайпер, реалистичный вход после алерта
+python "тест стратегии/backtest.py" --tf 4h --universe cmc200 --tag 50 --top 50 --sms-only --sniper-only --entry-delay 1 --limit-entry --pivot-left 10 --pivot-right 1 --file-suffix sniper_sms_limit_lag1_p10
 ```
 
 `--progress-every 20` (по умолчанию) пишет прогресс каждые N монет.
 
 **Сайзинг:** фикс. `POSITION_SIZE_USD=200` (не % от депозита). PnL = % движения цены × $200 − fee 0.05% RT; вход со slip 0.1%. В отчёте: общая прибыль $, средняя сделка, WR, PF, Max DD $.
 
-**Алерт / лимит:**
+**Алерт / лимит / фильтры:**
 - `--entry-delay N` — алерт через N свечей после SMS; до алерта не входим.
 - `--limit-entry` — после алерта вход **только лимитом** по Entry бота (long: low≤Entry, short: high≥Entry). Если лимит не взяли / цена ушла в TP/SL без fill — сделки нет.
+- `--sms-only` — без Breakout; `--sniper-only` — только снайпер (на 1d снайпера нет → 0 сделок).
+- `--pivot-left` / `--pivot-right` — пивоты (дефолт бота 10/1).
 
 ## Логика ТФ (как у бота)
 

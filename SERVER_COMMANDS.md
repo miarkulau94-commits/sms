@@ -222,7 +222,8 @@ systemctl status sms-bot --no-pager
 | ⏸ Пауза сканов | `/pause` |
 | ▶️ Снять паузу | `/resume` |
 | ⏱ Поиск на 1h / 4h / 1d / … | `/mode_*` |
-| 📐 Пивоты Left/Right (дефолт 6/1) | `/pivots` |
+| 📐 Пивоты Left/Right (дефолт 10/1) | `/pivots` |
+| 📏 Отклонение от Entry (%) | `/deviation` |
 | ❓ Справка | `/help` |
 
 Любое изменение — только после **✅ Подтвердить**.  

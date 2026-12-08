@@ -4,10 +4,10 @@ indicator("SMS + Breakout (BingX Bot Mirror)", overlay = true, max_labels_count 
 // =============================================================================
 // Зеркало бота: SMS + Breakout. Точки входа как в Telegram (на ТФ графика).
 // Таблица: один тренд = текущий открытый таймфрейм. Полоски: Entry/Stop/TP.
-// Пивоты по умолчанию как у бота: Left=6, Right=1.
+// Пивоты по умолчанию как у бота: Left=10, Right=1.
 // =============================================================================
 
-leftLen     = input.int(6, "Pivot Left", minval = 1)
+leftLen     = input.int(10, "Pivot Left", minval = 1)
 rightLen    = input.int(1, "Pivot Right", minval = 1)
 volSmsMul   = input.float(1.1, "SMS volume > SMA(20) x", step = 0.05)
 volBrkMul   = input.float(1.2, "Breakout volume > SMA(20) x", step = 0.05)

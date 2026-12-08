@@ -144,7 +144,7 @@ python bingx_scanner.py
 
 В Telegram придёт сообщение «Бот запущен» и кнопка **Меню** слева внизу.  
 В меню слева — подсказка с эмодзи, справа — команда  
-(📊 `/status`, ⏸ `/pause`, ▶️ `/resume`, ⏱ `/mode_*`, 📐 `/pivots`, ❓ `/help`).  
+(📊 `/status`, ⏸ `/pause`, ▶️ `/resume`, ⏱ `/mode_*`, 📐 `/pivots`, 📏 `/deviation`, ❓ `/help`).  
 При старте бот сбрасывает старый список команд (`deleteMyCommands`) и ставит актуальный.  
 Изменения настроек — только после «✅ Подтвердить».
 
@@ -318,9 +318,10 @@ systemctl status sms-bot --no-pager
 
 1. Открой чат с ботом → кнопка **Меню** слева внизу.  
 2. В списке должны быть **наши** пункты с эмодзи (не `/long` `/trap` и т.п. — это чужой/старый список).  
-3. `/status` — режим ТФ, Pivot L/R, пауза.  
-4. `/pivots` — мастер Left→Right→подтверждение (дефолт 6/1).  
-5. `/pause` / `/resume` — без `systemctl` (процесс жив).  
+3. `/status` — режим ТФ, Pivot L/R, отклонение Entry, пауза.  
+4. `/pivots` — мастер Left→Right→подтверждение (дефолт 10/1).  
+5. `/deviation` — макс. отклонение тикера от Entry (дефолт 1%).  
+6. `/pause` / `/resume` — без `systemctl` (процесс жив).  
 
 Если меню старое или чужое: `systemctl restart sms-bot`, закрой чат полностью и открой снова (кэш Telegram).
 
@@ -389,6 +390,6 @@ ufw status
 6. Ручной тест: `python bingx_scanner.py`
 7. systemd: enable + start
 8. `journalctl -u sms-bot -f`
-9. В Telegram: **Меню** → `/status` (пивоты 6/1, ТФ поиска)
+9. В Telegram: **Меню** → `/status` (пивоты 10/1, 1h+4h, отклонение Entry, снайпер SMS)
 
 Готово: бот крутится на сервере, шлёт сигналы и управляется из Telegram.

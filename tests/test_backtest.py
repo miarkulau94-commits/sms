@@ -256,3 +256,30 @@ def test_sniper_only_skips_non_sniper(bt, monkeypatch):
         sniper_only=True,
     )
     assert trades == []
+
+
+def test_collect_signals_sms_only_skips_breakout(bt, monkeypatch):
+    df = make_ohlcv(n=80, seed=3)
+
+    def fake_sms(*_a, **_k):
+        return [
+            {
+                "signal_type": "SMS",
+                "direction": "bullish",
+                "entry": 1.0,
+                "stop": 0.9,
+                "tp": 1.1,
+                "timestamp": df["timestamp"].iloc[50],
+                "symbol": "X/USDT:USDT",
+                "volume": 1.0,
+            }
+        ]
+
+    def boom_brk(*_a, **_k):
+        raise AssertionError("breakout must not be called when sms_only")
+
+    monkeypatch.setattr(bt.bs, "find_sms_signals", fake_sms)
+    monkeypatch.setattr(bt.bs, "find_breaker_signals", boom_brk)
+    sigs = bt.collect_signals(df, "X/USDT:USDT", left=2, right=2, min_bars=40, sms_only=True)
+    assert len(sigs) == 1
+    assert sigs[0]["signal_type"] == "SMS"
