@@ -233,7 +233,15 @@ systemctl status sms-bot --no-pager
 | ❓ Справка | `/help` |
 
 Любое изменение — только после **✅ Подтвердить**.  
-Пауза из Telegram не требует `systemctl stop` и останавливает алерты **даже mid-scan**.  
+Пауза из Telegram не требует `systemctl stop` и блокирует алерты **строго** (в т.ч. внутри `send_telegram_alert`).  
+Если после `/pause` всё равно сыпятся «старые» алерты без ТФ/Funding — убей дубликаты:
+
+```bash
+systemctl stop sms-bot
+pkill -f bingx_scanner || true
+pgrep -af bingx_scanner   # должно быть пусто
+systemctl start sms-bot
+```  
 `/mode_*` = ТФ поиска; `/alerts_*` = тип сигналов — выбираются **отдельно**.  
 Каденс/CSV: `1h`≈час (качает 1h+4h+1d); `4h`≈4ч (4h+1d); `1d`≈сутки (только 1d).  
 После обновления кода меню перезаписывается при старте бота.

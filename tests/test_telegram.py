@@ -25,6 +25,19 @@ def _base_signal(**kwargs):
     return sig
 
 
+def test_send_telegram_blocked_when_paused(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {"paused": True, "signal_tfs": ["1h"]},
+    )
+    with patch("bingx_scanner.requests.post") as post:
+        assert bs.send_telegram_alert(_base_signal()) is False
+    post.assert_not_called()
+
+
 def test_send_telegram_missing_credentials(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "")
     monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "")
@@ -40,6 +53,9 @@ def test_send_telegram_placeholder_token(monkeypatch):
 def test_send_telegram_includes_timeframe(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
     monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")
+    monkeypatch.setattr(
+        bs, "load_bot_settings", lambda: {"paused": False, "signal_tfs": ["4h"]}
+    )
     resp = MagicMock()
     resp.ok = True
     resp.json.return_value = {"ok": True}
@@ -65,6 +81,7 @@ def test_fmt_funding_pct():
 def test_send_telegram_includes_funding(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
     monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")
+    monkeypatch.setattr(bs, "load_bot_settings", lambda: {"paused": False})
     resp = MagicMock()
     resp.ok = True
     resp.json.return_value = {"ok": True}
@@ -82,6 +99,7 @@ def test_send_telegram_includes_funding(monkeypatch):
 def test_send_telegram_includes_rr_line(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
     monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")
+    monkeypatch.setattr(bs, "load_bot_settings", lambda: {"paused": False})
     resp = MagicMock()
     resp.ok = True
     resp.json.return_value = {"ok": True}
@@ -105,6 +123,7 @@ def test_fmt_price_keeps_small_coin_digits():
 def test_send_telegram_sms_sniper_ok(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
     monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")
+    monkeypatch.setattr(bs, "load_bot_settings", lambda: {"paused": False})
     resp = MagicMock()
     resp.ok = True
     resp.json.return_value = {"ok": True}
@@ -129,6 +148,7 @@ def test_send_telegram_sms_sniper_ok(monkeypatch):
 def test_send_telegram_sms_ordinary(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
     monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")
+    monkeypatch.setattr(bs, "load_bot_settings", lambda: {"paused": False})
     resp = MagicMock()
     resp.ok = True
     resp.json.return_value = {"ok": True}
@@ -142,6 +162,7 @@ def test_send_telegram_sms_ordinary(monkeypatch):
 def test_send_telegram_breakout_comments(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
     monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")
+    monkeypatch.setattr(bs, "load_bot_settings", lambda: {"paused": False})
     resp = MagicMock()
     resp.ok = True
     resp.json.return_value = {"ok": True}
@@ -178,6 +199,7 @@ def test_send_telegram_breakout_comments(monkeypatch):
 def test_send_telegram_http_error(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
     monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")
+    monkeypatch.setattr(bs, "load_bot_settings", lambda: {"paused": False})
     resp = MagicMock()
     resp.ok = False
     resp.status_code = 500
@@ -191,6 +213,7 @@ def test_send_telegram_http_error(monkeypatch):
 def test_send_telegram_api_not_ok(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
     monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")
+    monkeypatch.setattr(bs, "load_bot_settings", lambda: {"paused": False})
     resp = MagicMock()
     resp.ok = True
     resp.json.return_value = {"ok": False, "description": "bad"}

@@ -1600,6 +1600,21 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 if entry <= 0:
                     print(f"[skip] нет Entry в сигнале: {symbol}")
                     continue
+
+                live_before_send = load_bot_settings()
+                if live_before_send.get("paused"):
+                    print("[scan] пауза перед алертом — выхожу из скана")
+                    return
+                live_filter = normalize_alert_filter(
+                    live_before_send.get("alert_filter"),
+                    sniper_sms_only=live_before_send.get("sniper_sms_only"),
+                )
+                if not signal_passes_alert_filter(sig, live_filter):
+                    print(
+                        f"[skip] фильтр алертов ({live_filter}) отсёк сигнал: {symbol}"
+                    )
+                    continue
+
                 current_price = fetch_last_price(ex, symbol)
                 if current_price is None:
                     print(f"[skip] нет тикера для проверки Entry: {symbol}")
@@ -1612,6 +1627,10 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     )
                     continue
 
+                if load_bot_settings().get("paused"):
+                    print("[scan] пауза после ticker — алерт не отправляю")
+                    return
+
                 sig["price_now"] = current_price
                 sig["entry_deviation_pct"] = deviation * 100.0
                 sig["max_entry_deviation_pct"] = max_dev_pct
@@ -1620,6 +1639,7 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 if funding_pct is not None:
                     sig["funding_rate_pct"] = funding_pct
                 _print_signal(sig)
+                # send_telegram_alert сам ещё раз проверяет паузу
                 if send_telegram_alert(sig):
                     last_signal_time[symbol] = time.time()
                     rate_limit_sleep()
@@ -1666,6 +1686,11 @@ def send_telegram_alert(signal: dict) -> bool:
     try:
         if not TELEGRAM_TOKEN or not TELEGRAM_CHAT_ID or "ТВОЙ_" in TELEGRAM_TOKEN:
             print("[ошибка] Заполни TELEGRAM_TOKEN и TELEGRAM_CHAT_ID в файле .env")
+            return False
+
+        # Строго: на паузе алерты не уходят (даже если скан уже дошёл до send)
+        if load_bot_settings().get("paused"):
+            print("[scan] пауза — send_telegram_alert отклонён")
             return False
 
         trend_fmt = {
