@@ -64,6 +64,7 @@ PROJECT_SCANNER_API = [
     "levels_from_structure",
     "entry_deviation_exceeded",
     "fetch_last_price",
+    "fetch_funding_rate_pct",
     "_default_settings",
     "load_bot_settings",
     "save_bot_settings",

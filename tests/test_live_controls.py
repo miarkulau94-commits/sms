@@ -251,6 +251,41 @@ def test_scan_mode_change_mid_scan_switches_tfs(monkeypatch):
     assert find_by_symbol == {"A/USDT:USDT": 2, "B/USDT:USDT": 1}
 
 
+def test_scan_attaches_funding_to_alert(monkeypatch):
+    monkeypatch.setattr(bs, "last_signal_time", {})
+    monkeypatch.setattr(bs, "paused_symbols", {})
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {
+            "paused": False,
+            "signal_tfs": ["4h"],
+            "sniper_sms_only": False,
+            "alert_filter": bs.ALERT_FILTER_ALL_SMS,
+            "max_entry_deviation": 1.0,
+            "pivot_left": 6,
+            "pivot_right": 1,
+        },
+    )
+    df = make_ohlcv(n=60)
+    entry = 100.0
+    sig = _sms("BTC/USDT:USDT", entry, df["timestamp"].iloc[-1])
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=["BTC/USDT:USDT"]), patch(
+        "bingx_scanner.update_data", return_value=df
+    ), patch("bingx_scanner.find_sms_signals", return_value=[sig]), patch(
+        "bingx_scanner.find_breaker_signals", return_value=[]
+    ), patch("bingx_scanner.get_trend", return_value="bullish"), patch(
+        "bingx_scanner.fetch_last_price", return_value=100.4
+    ), patch(
+        "bingx_scanner.fetch_funding_rate_pct", return_value=0.015
+    ), patch(
+        "bingx_scanner.send_telegram_alert", return_value=True
+    ) as send, patch("bingx_scanner.rate_limit_sleep"):
+        bs.scan_all_markets(MagicMock())
+    sent = send.call_args[0][0]
+    assert sent["funding_rate_pct"] == pytest.approx(0.015)
+
+
 def test_scan_attaches_deviation_fields_to_alert(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(bs, "paused_symbols", {})

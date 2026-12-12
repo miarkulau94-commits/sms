@@ -912,9 +912,12 @@ def find_breaker_signals(
 def _print_signal(sig: dict) -> None:
     tag = "СНАЙПЕР" if sig.get("is_sniper") else "ОБЫЧНЫЙ"
     tf = sig.get("timeframe", "?")
+    fund = sig.get("funding_rate_pct")
+    fund_s = _fmt_funding_pct(fund) if fund is not None else "n/a"
     print(
         f"  [{tag}] {sig.get('signal_type', '?')} {tf} | {sig['symbol']} | {sig['direction']} | "
         f"entry={sig['entry']:.4f} stop={sig['stop']:.4f} tp={sig['tp']:.4f} | "
+        f"fund={fund_s} | "
         f"1d={sig.get('trend_1d')} 4h={sig.get('trend_4h')} 1h={sig.get('trend_1h')} | "
         f"{sig['timestamp']}"
     )
@@ -1050,6 +1053,41 @@ def fetch_last_price(exchange, symbol: str) -> float | None:
     except Exception as exc:
         print(f"[skip] fetch_ticker ошибка: {symbol}: {exc}")
         return None
+
+
+def fetch_funding_rate_pct(exchange, symbol: str) -> float | None:
+    """
+    Текущий funding rate в процентах (0.01 = 0.01%).
+    ccxt обычно отдаёт долю (0.0001 → 0.01%). None при ошибке — алерт не блокируем.
+    """
+    try:
+        data = exchange.fetch_funding_rate(symbol)
+        rate_limit_sleep()
+        if not isinstance(data, dict):
+            print(f"[warn] fetch_funding_rate: пустой ответ {symbol}")
+            return None
+        rate = data.get("fundingRate")
+        if rate is None:
+            info = data.get("info") or {}
+            if isinstance(info, dict):
+                rate = info.get("lastFundingRate") or info.get("fundingRate")
+        if rate is None:
+            print(f"[warn] fetch_funding_rate: нет rate {symbol}")
+            return None
+        return float(rate) * 100.0
+    except Exception as exc:
+        print(f"[warn] fetch_funding_rate ошибка: {symbol}: {exc}")
+        return None
+
+
+def _fmt_funding_pct(value) -> str:
+    """Человекочитаемый funding, напр. +0.0100% / −0.0123%."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return "n/a"
+    sign = "+" if v >= 0 else "−"
+    return f"{sign}{abs(v):.4f}%"
 
 
 def normalize_alert_filter(
@@ -1578,6 +1616,9 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 sig["entry_deviation_pct"] = deviation * 100.0
                 sig["max_entry_deviation_pct"] = max_dev_pct
                 sig["scan_tfs"] = scan_tfs_label
+                funding_pct = fetch_funding_rate_pct(ex, symbol)
+                if funding_pct is not None:
+                    sig["funding_rate_pct"] = funding_pct
                 _print_signal(sig)
                 if send_telegram_alert(sig):
                     last_signal_time[symbol] = time.time()
@@ -1713,6 +1754,12 @@ def send_telegram_alert(signal: dict) -> bool:
                 f"Цена сейчас: {_fmt_price(price_now)} "
                 f"(откл. {dev_pct:.2f}% ≤ {lim_pct:.1f}%)"
             )
+        if "funding_rate_pct" in signal and signal.get("funding_rate_pct") is not None:
+            lines.append(
+                f"Funding сейчас: <b>{html.escape(_fmt_funding_pct(signal['funding_rate_pct']))}</b>"
+            )
+        else:
+            lines.append("Funding сейчас: n/a")
         lines.extend(
             [
                 f"Стоп-Лосс (SL): {_fmt_price(signal['stop'])}",

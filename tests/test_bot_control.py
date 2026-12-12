@@ -195,6 +195,17 @@ def test_fetch_last_price_ok_and_errors():
         assert bs.fetch_last_price(ex, "BTC/USDT:USDT") is None
 
 
+def test_fetch_funding_rate_pct_ok_and_errors():
+    ex = MagicMock()
+    ex.fetch_funding_rate.return_value = {"fundingRate": 0.0001}
+    with patch("bingx_scanner.rate_limit_sleep"):
+        assert bs.fetch_funding_rate_pct(ex, "BTC/USDT:USDT") == pytest.approx(0.01)
+
+    ex.fetch_funding_rate.side_effect = RuntimeError("down")
+    with patch("bingx_scanner.rate_limit_sleep"):
+        assert bs.fetch_funding_rate_pct(ex, "BTC/USDT:USDT") is None
+
+
 def test_load_old_settings_without_pivots_gets_defaults(tmp_path, monkeypatch):
     monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
     path = tmp_path / "bot_settings.json"

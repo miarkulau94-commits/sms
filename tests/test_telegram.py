@@ -56,6 +56,29 @@ def test_send_telegram_includes_timeframe(monkeypatch):
     assert "·" in text and "4h" in text.split("·")[-1]
 
 
+def test_fmt_funding_pct():
+    assert bs._fmt_funding_pct(0.01) == "+0.0100%"
+    assert bs._fmt_funding_pct(-0.0123) == "−0.0123%"
+    assert bs._fmt_funding_pct(None) == "n/a"
+
+
+def test_send_telegram_includes_funding(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")
+    resp = MagicMock()
+    resp.ok = True
+    resp.json.return_value = {"ok": True}
+    with patch("bingx_scanner.requests.post", return_value=resp) as post, patch(
+        "bingx_scanner.rate_limit_sleep"
+    ):
+        assert bs.send_telegram_alert(
+            _base_signal(funding_rate_pct=0.0125, timeframe="4h")
+        ) is True
+    text = post.call_args.kwargs["json"]["text"]
+    assert "Funding сейчас" in text
+    assert "+0.0125%" in text
+
+
 def test_send_telegram_includes_rr_line(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
     monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")

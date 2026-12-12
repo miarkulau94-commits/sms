@@ -20,7 +20,8 @@
 | `d8bce41` / `9e3e038` | `test_live_controls` + память |
 | `0ca239c` | `/alerts_*` — снайпер / обычные / все SMS / Breakout отдельно от ТФ |
 | `a6af9ed` | каденс скана + скачивание только нужных CSV |
-| (след.) | `/rr` + `/stop_buf` — риск/прибыль из Telegram |
+| `c792a51` | `/rr` + `/stop_buf` — риск/прибыль из Telegram |
+| (след.) | funding rate в Telegram-алерте |
 
 Зафиксировать в голове:
 
