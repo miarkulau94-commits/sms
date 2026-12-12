@@ -28,6 +28,76 @@ def _sms(symbol: str, entry: float, ts) -> dict:
 # Сон: выбранный ТФ определяет период, а не всегда 1h
 # ---------------------------------------------------------------------------
 
+def test_scan_cadence_and_data_tfs_by_mode():
+    assert bs.scan_cadence_tf(["1h"]) == "1h"
+    assert bs.scan_cadence_tf(["4h"]) == "4h"
+    assert bs.scan_cadence_tf(["1d"]) == "1d"
+    assert bs.scan_cadence_tf(["1h", "4h"]) == "1h"
+    assert bs.scan_cadence_tf(["4h", "1d"]) == "4h"
+    assert bs.data_tfs_needed(["1h"]) == ["1h", "4h", "1d"]
+    assert bs.data_tfs_needed(["4h"]) == ["4h", "1d"]
+    assert bs.data_tfs_needed(["1d"]) == ["1d"]
+    assert bs.data_tfs_needed(["1h", "4h"]) == ["1h", "4h", "1d"]
+
+
+def test_scan_1d_mode_downloads_only_1d(monkeypatch):
+    monkeypatch.setattr(bs, "last_signal_time", {})
+    monkeypatch.setattr(bs, "paused_symbols", {})
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {
+            "paused": False,
+            "signal_tfs": ["1d"],
+            "alert_filter": bs.ALERT_FILTER_ORDINARY,
+            "max_entry_deviation": 5.0,
+        },
+    )
+    df = make_ohlcv(n=50)
+    downloaded: list[str] = []
+
+    def fake_update(symbol, timeframe="1h", exchange=None):
+        downloaded.append(timeframe)
+        return df
+
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=["X/USDT:USDT"]), patch(
+        "bingx_scanner.update_data", side_effect=fake_update
+    ), patch("bingx_scanner.find_sms_signals", return_value=[]), patch(
+        "bingx_scanner.find_breaker_signals", return_value=[]
+    ), patch("bingx_scanner.rate_limit_sleep"):
+        bs.scan_all_markets(MagicMock())
+    assert downloaded == ["1d"]
+
+
+def test_scan_4h_mode_downloads_4h_and_1d(monkeypatch):
+    monkeypatch.setattr(bs, "last_signal_time", {})
+    monkeypatch.setattr(bs, "paused_symbols", {})
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {
+            "paused": False,
+            "signal_tfs": ["4h"],
+            "alert_filter": bs.ALERT_FILTER_SNIPER,
+            "max_entry_deviation": 5.0,
+        },
+    )
+    df = make_ohlcv(n=50)
+    downloaded: list[str] = []
+
+    def fake_update(symbol, timeframe="1h", exchange=None):
+        downloaded.append(timeframe)
+        return df
+
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=["X/USDT:USDT"]), patch(
+        "bingx_scanner.update_data", side_effect=fake_update
+    ), patch("bingx_scanner.find_sms_signals", return_value=[]), patch(
+        "bingx_scanner.find_breaker_signals", return_value=[]
+    ), patch("bingx_scanner.rate_limit_sleep"):
+        bs.scan_all_markets(MagicMock())
+    assert downloaded == ["4h", "1d"]
+
+
 def test_sleep_only_4h_is_about_four_hours_not_one():
     now = datetime(2026, 12, 6, 12, 0, 0)  # граница 4h → следующая 16:00 + 60с
     got = bs.seconds_until_next_selected_candles(["4h"], now=now, buffer_seconds=60)

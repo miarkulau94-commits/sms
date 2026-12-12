@@ -59,6 +59,8 @@ REQUIRED_SCANNER_FUNCS = [
     "normalize_max_entry_deviation_pct",
     "normalize_alert_filter",
     "signal_passes_alert_filter",
+    "scan_cadence_tf",
+    "data_tfs_needed",
     "entry_deviation_exceeded",
     "fetch_last_price",
     "_default_settings",

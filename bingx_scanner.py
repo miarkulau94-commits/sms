@@ -1211,21 +1211,51 @@ def seconds_until_next_tf_candle(
     return max(float(sleep_seconds), 1.0)
 
 
+def scan_cadence_tf(
+    timeframes: list[str] | tuple[str, ...] | None = None,
+) -> str:
+    """
+    ТФ, который задаёт частоту полного скана/скачивания.
+    Берём самый короткий среди выбранных: 1h → каждый час, 4h → раз в 4ч, 1d → раз в сутки.
+    """
+    tfs = normalize_signal_tfs(list(timeframes) if timeframes is not None else None)
+    for tf in ("1h", "4h", "1d"):
+        if tf in tfs:
+            return tf
+    return "1h"
+
+
+def data_tfs_needed(
+    signal_tfs: list[str] | tuple[str, ...] | None = None,
+) -> list[str]:
+    """
+    Какие CSV качать в скане.
+    Всегда — ТФ поиска; плюс старшие для снайпера/трендов:
+    1h → +4h+1d; 4h → +1d; 1d → только 1d.
+    """
+    selected = normalize_signal_tfs(list(signal_tfs) if signal_tfs is not None else None)
+    need: set[str] = set(selected)
+    if "1h" in need:
+        need.update(("4h", "1d"))
+    if "4h" in need:
+        need.add("1d")
+    return [tf for tf in ("1h", "4h", "1d") if tf in need]
+
+
 def seconds_until_next_selected_candles(
     timeframes: list[str] | tuple[str, ...] | None = None,
     now: datetime | None = None,
     buffer_seconds: int = 60,
 ) -> float:
-    """Ближайшее пробуждение среди выбранных ТФ поиска сигналов."""
-    tfs = normalize_signal_tfs(list(timeframes) if timeframes is not None else None)
-    return min(
-        seconds_until_next_tf_candle(tf, now=now, buffer_seconds=buffer_seconds)
-        for tf in tfs
+    """Сон до следующей свечи по каденсу выбранного режима (самый короткий ТФ)."""
+    cadence = scan_cadence_tf(timeframes)
+    return seconds_until_next_tf_candle(
+        cadence, now=now, buffer_seconds=buffer_seconds
     )
 
 
 def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
-    """SMS + Breakout на выбранных ТФ; данные 1h/4h/1d качаются всегда."""
+    """SMS/Breakout на выбранных ТФ; CSV качаются только нужные, скан — по каденсу режима."""
     settings = load_bot_settings()
     if settings.get("paused"):
         print("[scan] пропуск: бот на паузе (Telegram /pause)")
@@ -1235,10 +1265,13 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
     symbols = get_all_usdt_futures(ex)
     total = len(symbols)
     boot_tfs = normalize_signal_tfs(settings.get("signal_tfs"))
+    boot_data_tfs = data_tfs_needed(boot_tfs)
+    boot_cadence = scan_cadence_tf(boot_tfs)
     boot_left = normalize_pivot_left(settings.get("pivot_left", DEFAULT_PIVOT_LEFT))
     boot_right = normalize_pivot_right(settings.get("pivot_right", DEFAULT_PIVOT_RIGHT))
     print(
-        f"[scan] старт, пар: {total}, поиск на ТФ: {', '.join(boot_tfs)}, "
+        f"[scan] старт, пар: {total}, поиск: {', '.join(boot_tfs)}, "
+        f"скачивание: {', '.join(boot_data_tfs)}, каденс: {boot_cadence}, "
         f"Pivot L={boot_left} R={boot_right}"
     )
 
@@ -1270,8 +1303,13 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 )
             )
             scan_tfs_label = ", ".join(signal_tfs)
+            need_tfs = data_tfs_needed(signal_tfs)
+            cadence_tf = scan_cadence_tf(signal_tfs)
 
-            print(f"[{i}/{total}] {symbol} | поиск={scan_tfs_label}")
+            print(
+                f"[{i}/{total}] {symbol} | поиск={scan_tfs_label} | "
+                f"CSV={', '.join(need_tfs)} | каденс={cadence_tf}"
+            )
 
             if (
                 symbol in last_signal_time
@@ -1288,10 +1326,10 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 print(f"[skip] рынок на паузе (кэш 24ч): {symbol}")
                 continue
 
+            dfs: dict[str, pd.DataFrame | None] = {"1h": None, "4h": None, "1d": None}
             try:
-                df_1h = update_data(symbol, timeframe="1h", exchange=ex)
-                df_4h = update_data(symbol, timeframe="4h", exchange=ex)
-                df_1d = update_data(symbol, timeframe="1d", exchange=ex)
+                for tf in need_tfs:
+                    dfs[tf] = update_data(symbol, timeframe=tf, exchange=ex)
             except MarketPausedError as exc:
                 print(f"[pause] {symbol}: рынок на паузе — чистим CSV ({exc})")
                 paused_symbols[symbol] = time.time()
@@ -1299,14 +1337,7 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 rate_limit_sleep()
                 continue
 
-            if (
-                df_1h is None
-                or df_1h.empty
-                or df_4h is None
-                or df_4h.empty
-                or df_1d is None
-                or df_1d.empty
-            ):
+            if any(dfs[tf] is None or dfs[tf].empty for tf in need_tfs):
                 # Временный сбой/пустые данные — CSV НЕ трогаем (иначе цикл скачал→удалил)
                 print(f"[skip] неполные данные (CSV сохранены): {symbol}")
                 rate_limit_sleep()
@@ -1317,14 +1348,21 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 print("[scan] остановлен паузой после download")
                 break
 
-            dfs = {"1h": df_1h, "4h": df_4h, "1d": df_1d}
-            trend_1h = get_trend(df_1h, left=pivot_left, right=pivot_right)
-            trend_4h = get_trend(df_4h, left=pivot_left, right=pivot_right)
-            trend_1d = get_trend(df_1d, left=pivot_left, right=pivot_right)
+            def _trend_for(tf: str) -> str:
+                frame = dfs.get(tf)
+                if frame is None or frame.empty:
+                    return "neutral"
+                return get_trend(frame, left=pivot_left, right=pivot_right)
+
+            trend_1h = _trend_for("1h")
+            trend_4h = _trend_for("4h")
+            trend_1d = _trend_for("1d")
 
             signals: list[dict] = []
             for tf in signal_tfs:
                 df_tf = dfs[tf]
+                if df_tf is None or df_tf.empty:
+                    continue
                 sms = find_sms_signals(
                     df_tf,
                     symbol=symbol,
@@ -1816,7 +1854,10 @@ def _pivot_right_keyboard() -> dict:
 def _settings_status_text() -> str:
     s = load_bot_settings()
     state = "⏸ на паузе" if s.get("paused") else "▶️ сканирует"
-    tfs = ", ".join(normalize_signal_tfs(s.get("signal_tfs")))
+    signal_tfs = normalize_signal_tfs(s.get("signal_tfs"))
+    tfs = ", ".join(signal_tfs)
+    data_tfs = data_tfs_needed(signal_tfs)
+    cadence = scan_cadence_tf(signal_tfs)
     left = normalize_pivot_left(s.get("pivot_left", DEFAULT_PIVOT_LEFT))
     right = normalize_pivot_right(s.get("pivot_right", DEFAULT_PIVOT_RIGHT))
     alert_mode = alert_filter_label(
@@ -1828,20 +1869,20 @@ def _settings_status_text() -> str:
     max_dev = normalize_max_entry_deviation_pct(
         s.get("max_entry_deviation", DEFAULT_MAX_ENTRY_DEVIATION_PCT)
     )
-    sleep_s = seconds_until_next_selected_candles(s.get("signal_tfs"))
+    sleep_s = seconds_until_next_selected_candles(signal_tfs)
     return (
         f"<b>Статус бота</b>\n"
         f"Состояние: {state}\n"
         f"Поиск сигналов: <b>{html.escape(tfs)}</b>\n"
         f"Тип алертов: <b>{html.escape(alert_mode)}</b>\n"
+        f"Скачивание CSV: <b>{html.escape(', '.join(data_tfs))}</b>\n"
+        f"Каденс скана: <b>{html.escape(cadence)}</b> "
+        f"(1h≈час, 4h≈4ч, 1d≈сутки)\n"
         f"Pivot: Left=<b>{left}</b> Right=<b>{right}</b>\n"
         f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
-        f"Данные качаются всегда: 1h, 4h, 1d\n"
-        f"Поиск сигналов / сон: только выбранные ТФ "
-        f"(1h≈каждый час, 4h≈раз в 4ч, 1d≈раз в сутки)\n"
         f"До следующего скана: ~{sleep_s / 60:.0f} мин\n"
-        f"Снайпер: 1h→4h+1d; 4h→1d; 1d→снайпера нет (только обычные)\n"
-        f"ТФ и тип алертов выбираются <b>отдельно</b> (/mode_* и /alerts_*)"
+        f"Снайпер: 1h→4h+1d; 4h→1d; 1d→снайпера нет\n"
+        f"ТФ и тип алертов — отдельно (/mode_* и /alerts_*)"
     )
 
 
@@ -2275,8 +2316,11 @@ def run_bot() -> None:
     """Главный цикл: Telegram-контроль + скан + сон по выбранным ТФ."""
     print("=== BingX бот: SMS + Breakout + Telegram-управление ===")
     settings = load_bot_settings()
+    boot_tfs = normalize_signal_tfs(settings["signal_tfs"])
     print(
-        f"TF данные: 1h/4h/1d | поиск: {', '.join(settings['signal_tfs'])} | "
+        f"поиск: {', '.join(boot_tfs)} | "
+        f"CSV: {', '.join(data_tfs_needed(boot_tfs))} | "
+        f"каденс: {scan_cadence_tf(boot_tfs)} | "
         f"RPS: {GLOBAL_RPS_LIMIT} | пауза={settings['paused']}\n"
     )
 
@@ -2311,10 +2355,12 @@ def run_bot() -> None:
             settings = load_bot_settings()
             if settings["paused"]:
                 continue
-            sleep_seconds = seconds_until_next_selected_candles(settings["signal_tfs"])
+            sleep_tfs = normalize_signal_tfs(settings["signal_tfs"])
+            cadence = scan_cadence_tf(sleep_tfs)
+            sleep_seconds = seconds_until_next_selected_candles(sleep_tfs)
             print(
                 f"\nОжидание {sleep_seconds:.0f} сек до следующей свечи "
-                f"({', '.join(settings['signal_tfs'])})..."
+                f"(каденс {cadence}; поиск {', '.join(sleep_tfs)})..."
             )
             interruptible_sleep(sleep_seconds)
         except Exception as exc:
