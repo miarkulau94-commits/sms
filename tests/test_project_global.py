@@ -171,11 +171,13 @@ def test_find_sms_only_last_requires_confirm_on_last_bar():
     # обрежем так, чтобы confirm пивота 26 (26+2=28) был penultimate, не last
     cut = df.iloc[:30].reset_index(drop=True)  # last idx=29, confirm=28 → n-2
     assert bs.find_sms_signals(cut, left=2, right=2, only_last=True) == []
-    # когда confirm == last
+    # penultimate всё ещё ловится без only_last (старое поведение «догоняло» 4h каждый час)
+    assert bs.find_sms_signals(cut, left=2, right=2, only_last=False)
+    # когда confirm == last — сигнал есть
     cut2 = df.iloc[:29].reset_index(drop=True)  # last idx=28 = confirm
-    # volume filter may still block; just ensure no crash and type list
     out = bs.find_sms_signals(cut2, left=2, right=2, only_last=True)
-    assert isinstance(out, list)
+    assert len(out) >= 1
+    assert out[0]["direction"] == "bearish"
 
 
 def test_find_sms_bearish_pattern_only_last_false():
