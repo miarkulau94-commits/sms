@@ -35,11 +35,16 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 | 📊 `/status` | пауза, ТФ, пивоты, до след. скана |
 | ⏸ `/pause` | стоп сканов (процесс жив) |
 | ▶️ `/resume` | снять паузу |
-| ⏱ `/mode_1h` `/mode_4h` `/mode_1d` | ТФ поиска + подсказка снайпера |
+| ⏱ `/mode_1h` `/mode_4h` `/mode_1d` | ТФ поиска |
 | ⏱ `/mode_1h4h` `/mode_4h1d` `/mode_all` | 1h+4h (дефолт) / 4h+1d / все |
+| 🎯 `/alerts` `/alerts_sniper` | тип алертов / только снайпер SMS |
+| ⚠️ `/alerts_ordinary` | только обычные SMS |
+| 📨 `/alerts_sms` `/alerts_all` | все SMS / SMS+Breakout |
 | 📐 `/pivots` | Pivot Left/Right (дефолт **10/1**) |
 | 📏 `/deviation` | Макс. отклонение тикера от Entry (%) |
 | ❓ `/help` | справка |
+
+**ТФ и тип алертов независимы:** сначала `/mode_*` (где искать), потом `/alerts_*` (что слать).
 
 Настройки: `data/bot_settings.json` (не в git):
 
@@ -49,6 +54,7 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
   "signal_tfs": ["1h", "4h"],
   "pivot_left": 10,
   "pivot_right": 1,
+  "alert_filter": "sniper_sms",
   "sniper_sms_only": true,
   "max_entry_deviation": 1.0
 }

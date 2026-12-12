@@ -74,12 +74,32 @@ def _default_max_entry_deviation_pct() -> float:
 
 DEFAULT_MAX_ENTRY_DEVIATION_PCT = _default_max_entry_deviation_pct()
 
+# Тип алертов (независимо от /mode_* таймфреймов поиска)
+ALERT_FILTER_SNIPER = "sniper_sms"
+ALERT_FILTER_ORDINARY = "ordinary_sms"
+ALERT_FILTER_ALL_SMS = "all_sms"
+ALERT_FILTER_ALL = "all"  # SMS + Breakout
+ALERT_FILTERS = (
+    ALERT_FILTER_SNIPER,
+    ALERT_FILTER_ORDINARY,
+    ALERT_FILTER_ALL_SMS,
+    ALERT_FILTER_ALL,
+)
+ALERT_FILTER_LABELS = {
+    ALERT_FILTER_SNIPER: "только снайпер SMS",
+    ALERT_FILTER_ORDINARY: "только обычные SMS",
+    ALERT_FILTER_ALL_SMS: "все SMS (снайпер + обычные)",
+    ALERT_FILTER_ALL: "SMS + Breakout (все)",
+}
+
 DEFAULT_BOT_SETTINGS: dict = {
     "paused": False,
     "signal_tfs": ["1h", "4h"],
     "pivot_left": DEFAULT_PIVOT_LEFT,
     "pivot_right": DEFAULT_PIVOT_RIGHT,
-    # только снайперский SMS (без обычных SMS и без Breakout)
+    # дефолт: только снайперский SMS (без обычных и без Breakout)
+    "alert_filter": ALERT_FILTER_SNIPER,
+    # совместимость со старыми settings / тестами
     "sniper_sms_only": True,
     "max_entry_deviation": DEFAULT_MAX_ENTRY_DEVIATION_PCT,
 }
@@ -934,13 +954,88 @@ def fetch_last_price(exchange, symbol: str) -> float | None:
         return None
 
 
+def normalize_alert_filter(
+    value=None,
+    *,
+    sniper_sms_only: bool | None = None,
+) -> str:
+    """
+    Нормализация типа алертов.
+    Если alert_filter нет — миграция со старого sniper_sms_only.
+    """
+    raw = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    aliases = {
+        "sniper": ALERT_FILTER_SNIPER,
+        "sniper_only": ALERT_FILTER_SNIPER,
+        "sniper_sms_only": ALERT_FILTER_SNIPER,
+        "ordinary": ALERT_FILTER_ORDINARY,
+        "ordinary_only": ALERT_FILTER_ORDINARY,
+        "normal": ALERT_FILTER_ORDINARY,
+        "normal_sms": ALERT_FILTER_ORDINARY,
+        "sms": ALERT_FILTER_ALL_SMS,
+        "all_sms": ALERT_FILTER_ALL_SMS,
+        "sms_all": ALERT_FILTER_ALL_SMS,
+        "breakout": ALERT_FILTER_ALL,
+        "sms_breakout": ALERT_FILTER_ALL,
+        "everything": ALERT_FILTER_ALL,
+    }
+    if raw in ALERT_FILTERS:
+        return raw
+    if raw in aliases:
+        return aliases[raw]
+    if sniper_sms_only is not None:
+        return ALERT_FILTER_SNIPER if bool(sniper_sms_only) else ALERT_FILTER_ALL
+    return str(DEFAULT_BOT_SETTINGS["alert_filter"])
+
+
+def alert_filter_label(filter_key: str) -> str:
+    key = normalize_alert_filter(filter_key)
+    return ALERT_FILTER_LABELS.get(key, key)
+
+
+def signal_passes_alert_filter(signal: dict, alert_filter: str) -> bool:
+    """Пропуск сигнала в алерт по выбранному типу фильтров."""
+    key = normalize_alert_filter(alert_filter)
+    stype = str(signal.get("signal_type", ""))
+    is_sniper = bool(signal.get("is_sniper"))
+    if key == ALERT_FILTER_SNIPER:
+        return stype == "SMS" and is_sniper
+    if key == ALERT_FILTER_ORDINARY:
+        return stype == "SMS" and not is_sniper
+    if key == ALERT_FILTER_ALL_SMS:
+        return stype == "SMS"
+    if key == ALERT_FILTER_ALL:
+        return stype in ("SMS", "Breakout")
+    return False
+
+
+def _fmt_price(value) -> str:
+    """Читаемый формат цены (мелкие монеты — больше знаков)."""
+    try:
+        x = float(value)
+    except (TypeError, ValueError):
+        return "n/a"
+    ax = abs(x)
+    if ax >= 100:
+        return f"{x:.2f}"
+    if ax >= 1:
+        return f"{x:.4f}"
+    if ax >= 0.01:
+        return f"{x:.5f}"
+    if ax >= 0.0001:
+        return f"{x:.6f}"
+    return f"{x:.8f}"
+
+
 def _default_settings() -> dict:
+    alert_filter = normalize_alert_filter(DEFAULT_BOT_SETTINGS["alert_filter"])
     return {
         "paused": bool(DEFAULT_BOT_SETTINGS["paused"]),
         "signal_tfs": list(DEFAULT_BOT_SETTINGS["signal_tfs"]),
         "pivot_left": int(DEFAULT_BOT_SETTINGS["pivot_left"]),
         "pivot_right": int(DEFAULT_BOT_SETTINGS["pivot_right"]),
-        "sniper_sms_only": bool(DEFAULT_BOT_SETTINGS["sniper_sms_only"]),
+        "alert_filter": alert_filter,
+        "sniper_sms_only": alert_filter == ALERT_FILTER_SNIPER,
         "max_entry_deviation": float(
             normalize_max_entry_deviation_pct(
                 DEFAULT_BOT_SETTINGS["max_entry_deviation"]
@@ -956,6 +1051,23 @@ def load_bot_settings() -> dict:
             if SETTINGS_PATH.exists():
                 raw = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
+                    has_filter = "alert_filter" in raw and raw.get("alert_filter") not in (
+                        None,
+                        "",
+                    )
+                    alert_filter = normalize_alert_filter(
+                        raw.get("alert_filter") if has_filter else None,
+                        sniper_sms_only=(
+                            None
+                            if has_filter
+                            else bool(
+                                raw.get(
+                                    "sniper_sms_only",
+                                    DEFAULT_BOT_SETTINGS["sniper_sms_only"],
+                                )
+                            )
+                        ),
+                    )
                     return {
                         "paused": bool(raw.get("paused", False)),
                         "signal_tfs": normalize_signal_tfs(raw.get("signal_tfs")),
@@ -965,12 +1077,8 @@ def load_bot_settings() -> dict:
                         "pivot_right": normalize_pivot_right(
                             raw.get("pivot_right", DEFAULT_PIVOT_RIGHT)
                         ),
-                        "sniper_sms_only": bool(
-                            raw.get(
-                                "sniper_sms_only",
-                                DEFAULT_BOT_SETTINGS["sniper_sms_only"],
-                            )
-                        ),
+                        "alert_filter": alert_filter,
+                        "sniper_sms_only": alert_filter == ALERT_FILTER_SNIPER,
                         "max_entry_deviation": normalize_max_entry_deviation_pct(
                             raw.get(
                                 "max_entry_deviation",
@@ -985,6 +1093,23 @@ def load_bot_settings() -> dict:
 
 def save_bot_settings(settings: dict) -> dict:
     """Сохраняет настройки атомарно и возвращает нормализованную копию."""
+    has_filter = "alert_filter" in settings and settings.get("alert_filter") not in (
+        None,
+        "",
+    )
+    alert_filter = normalize_alert_filter(
+        settings.get("alert_filter") if has_filter else None,
+        sniper_sms_only=(
+            None
+            if has_filter
+            else bool(
+                settings.get(
+                    "sniper_sms_only",
+                    DEFAULT_BOT_SETTINGS["sniper_sms_only"],
+                )
+            )
+        ),
+    )
     normalized = {
         "paused": bool(settings.get("paused", False)),
         "signal_tfs": normalize_signal_tfs(settings.get("signal_tfs")),
@@ -994,12 +1119,8 @@ def save_bot_settings(settings: dict) -> dict:
         "pivot_right": normalize_pivot_right(
             settings.get("pivot_right", DEFAULT_PIVOT_RIGHT)
         ),
-        "sniper_sms_only": bool(
-            settings.get(
-                "sniper_sms_only",
-                DEFAULT_BOT_SETTINGS["sniper_sms_only"],
-            )
-        ),
+        "alert_filter": alert_filter,
+        "sniper_sms_only": alert_filter == ALERT_FILTER_SNIPER,
         "max_entry_deviation": normalize_max_entry_deviation_pct(
             settings.get(
                 "max_entry_deviation",
@@ -1137,7 +1258,11 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
             pivot_right = normalize_pivot_right(
                 live.get("pivot_right", DEFAULT_PIVOT_RIGHT)
             )
-            sniper_sms_only = bool(live.get("sniper_sms_only", True))
+            alert_filter = normalize_alert_filter(
+                live.get("alert_filter"),
+                sniper_sms_only=live.get("sniper_sms_only"),
+            )
+            include_breakout = alert_filter == ALERT_FILTER_ALL
             max_dev_pct = normalize_max_entry_deviation_pct(
                 live.get(
                     "max_entry_deviation",
@@ -1208,7 +1333,7 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     right=pivot_right,
                 )
                 brk: list[dict] = []
-                if not sniper_sms_only:
+                if include_breakout:
                     brk = find_breaker_signals(
                         df_tf,
                         symbol=symbol,
@@ -1229,11 +1354,10 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     item["trend_1h"] = trend_1h
                     if "signal_type" not in item:
                         item["signal_type"] = "SMS"
-                    if sniper_sms_only and not (
-                        item.get("signal_type") == "SMS" and item["is_sniper"]
-                    ):
+                    if not signal_passes_alert_filter(item, alert_filter):
                         continue
                     item["scan_tfs"] = scan_tfs_label
+                    item["alert_filter"] = alert_filter
                     signals.append(item)
 
             if not signals:
@@ -1405,7 +1529,7 @@ def send_telegram_alert(signal: dict) -> bool:
             f"Направление: {direction_html}",
             f"Тренд 1Д: {trend_1d_html} | Тренд 4Ч: {trend_4h_html}",
             f"Тренд 1Ч: {trend_1h_html}",
-            f"Вход (Entry): {float(signal['entry']):.4f}",
+            f"Вход (Entry): {_fmt_price(signal['entry'])}",
         ]
         if signal.get("price_now") is not None:
             price_now = float(signal["price_now"])
@@ -1414,13 +1538,13 @@ def send_telegram_alert(signal: dict) -> bool:
                 signal.get("max_entry_deviation_pct", DEFAULT_MAX_ENTRY_DEVIATION_PCT)
             )
             lines.append(
-                f"Цена сейчас: {price_now:.4f} "
+                f"Цена сейчас: {_fmt_price(price_now)} "
                 f"(откл. {dev_pct:.2f}% ≤ {lim_pct:.1f}%)"
             )
         lines.extend(
             [
-                f"Стоп-Лосс (SL): {float(signal['stop']):.4f}",
-                f"Тейк-Профит (TP): {float(signal['tp']):.4f}",
+                f"Стоп-Лосс (SL): {_fmt_price(signal['stop'])}",
+                f"Тейк-Профит (TP): {_fmt_price(signal['tp'])}",
                 f"Время свечи сигнала: {html.escape(time_msk)}",
             ]
         )
@@ -1482,15 +1606,20 @@ _MODE_PRESETS: dict[str, list[str]] = {
 
 # Команды кнопки «Меню» слева внизу (description ≤ 256; слева подсказка, справа /cmd)
 BOT_MENU_COMMANDS: list[dict[str, str]] = [
-    {"command": "status", "description": "📊 Статус — пауза, ТФ, пивоты, сон"},
+    {"command": "status", "description": "📊 Статус — пауза, ТФ, тип алертов"},
     {"command": "pause", "description": "⏸ Пауза сканов (процесс жив)"},
     {"command": "resume", "description": "▶️ Снять паузу и сканировать"},
-    {"command": "mode_1h", "description": "⏱ Поиск на 1h · снайпер = 4h+1d"},
-    {"command": "mode_4h", "description": "⏱ Поиск на 4h · снайпер = 1d"},
-    {"command": "mode_1d", "description": "⏱ Поиск на 1d · без старшего фильтра"},
-    {"command": "mode_1h4h", "description": "⏱ Поиск на 1h + 4h (снайпер SMS)"},
-    {"command": "mode_4h1d", "description": "⏱ Поиск на 4h + 1d вместе"},
+    {"command": "mode_1h", "description": "⏱ Поиск на 1h"},
+    {"command": "mode_4h", "description": "⏱ Поиск на 4h"},
+    {"command": "mode_1d", "description": "⏱ Поиск на 1d"},
+    {"command": "mode_1h4h", "description": "⏱ Поиск на 1h + 4h (дефолт ТФ)"},
+    {"command": "mode_4h1d", "description": "⏱ Поиск на 4h + 1d"},
     {"command": "mode_all", "description": "⏱ Поиск на всех ТФ: 1h+4h+1d"},
+    {"command": "alerts", "description": "🎯 Тип алертов: снайпер / обычные / все"},
+    {"command": "alerts_sniper", "description": "🎯 Только снайпер SMS"},
+    {"command": "alerts_ordinary", "description": "⚠️ Только обычные SMS"},
+    {"command": "alerts_sms", "description": "📨 Все SMS (снайпер+обычные)"},
+    {"command": "alerts_all", "description": "🚀 SMS + Breakout"},
     {"command": "pivots", "description": "📐 Пивоты Left/Right (дефолт 10/1)"},
     {"command": "deviation", "description": "📏 Отклонение от Entry (макс. %)"},
     {"command": "help", "description": "❓ Справка по командам и подтверждению"},
@@ -1628,6 +1757,38 @@ def _mode_pick_keyboard() -> dict:
     }
 
 
+def _alerts_pick_keyboard() -> dict:
+    return {
+        "inline_keyboard": [
+            [
+                {
+                    "text": "🎯 Снайпер SMS",
+                    "callback_data": f"af:{ALERT_FILTER_SNIPER}",
+                }
+            ],
+            [
+                {
+                    "text": "⚠️ Обычные SMS",
+                    "callback_data": f"af:{ALERT_FILTER_ORDINARY}",
+                }
+            ],
+            [
+                {
+                    "text": "📨 Все SMS",
+                    "callback_data": f"af:{ALERT_FILTER_ALL_SMS}",
+                }
+            ],
+            [
+                {
+                    "text": "🚀 SMS + Breakout",
+                    "callback_data": f"af:{ALERT_FILTER_ALL}",
+                }
+            ],
+            [{"text": "❌ Закрыть", "callback_data": "af:cancel"}],
+        ]
+    }
+
+
 def _pivot_left_keyboard() -> dict:
     vals = (3, 4, 5, 6, 7, 8, 10, 12)
     row1 = [{"text": str(v), "callback_data": f"pl:{v}"} for v in vals[:4]]
@@ -1658,8 +1819,12 @@ def _settings_status_text() -> str:
     tfs = ", ".join(normalize_signal_tfs(s.get("signal_tfs")))
     left = normalize_pivot_left(s.get("pivot_left", DEFAULT_PIVOT_LEFT))
     right = normalize_pivot_right(s.get("pivot_right", DEFAULT_PIVOT_RIGHT))
-    sniper_only = bool(s.get("sniper_sms_only", True))
-    alert_mode = "только снайпер SMS" if sniper_only else "SMS + Breakout (все)"
+    alert_mode = alert_filter_label(
+        normalize_alert_filter(
+            s.get("alert_filter"),
+            sniper_sms_only=s.get("sniper_sms_only"),
+        )
+    )
     max_dev = normalize_max_entry_deviation_pct(
         s.get("max_entry_deviation", DEFAULT_MAX_ENTRY_DEVIATION_PCT)
     )
@@ -1668,14 +1833,15 @@ def _settings_status_text() -> str:
         f"<b>Статус бота</b>\n"
         f"Состояние: {state}\n"
         f"Поиск сигналов: <b>{html.escape(tfs)}</b>\n"
-        f"Алерты: <b>{html.escape(alert_mode)}</b>\n"
+        f"Тип алертов: <b>{html.escape(alert_mode)}</b>\n"
         f"Pivot: Left=<b>{left}</b> Right=<b>{right}</b>\n"
         f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
         f"Данные качаются всегда: 1h, 4h, 1d\n"
         f"Поиск сигналов / сон: только выбранные ТФ "
         f"(1h≈каждый час, 4h≈раз в 4ч, 1d≈раз в сутки)\n"
         f"До следующего скана: ~{sleep_s / 60:.0f} мин\n"
-        f"Снайпер: 1h→4h+1d; 4h→1d; 1d→без фильтра"
+        f"Снайпер: 1h→4h+1d; 4h→1d; 1d→снайпера нет (только обычные)\n"
+        f"ТФ и тип алертов выбираются <b>отдельно</b> (/mode_* и /alerts_*)"
     )
 
 
@@ -1684,18 +1850,23 @@ def _help_text() -> str:
         "<b>📡 SMS / Breakout — управление</b>\n\n"
         "Открой <b>☰ Меню</b> слева внизу — слева подсказка, справа команда.\n\n"
         "<b>Основные</b>\n"
-        "📊 /status — пауза, ТФ, пивоты, до скана\n"
+        "📊 /status — пауза, ТФ, тип алертов, пивоты\n"
         "⏸ /pause — остановить сканы\n"
         "▶️ /resume — снова сканировать\n"
         "❓ /help — эта справка\n\n"
-        "<b>Таймфрейм поиска</b>\n"
-        "⏱ /mode_1h — 1h · снайпер = 4h+1d\n"
-        "⏱ /mode_4h — 4h · снайпер = 1d\n"
-        "⏱ /mode_1d — 1d · без старшего фильтра\n"
-        "⏱ /mode_1h4h — 1h + 4h (дефолт, снайпер SMS)\n"
+        "<b>Таймфрейм поиска</b> (где искать)\n"
+        "⏱ /mode_1h — только 1h\n"
+        "⏱ /mode_4h — только 4h\n"
+        "⏱ /mode_1d — только 1d\n"
+        "⏱ /mode_1h4h — 1h + 4h (дефолт)\n"
         "⏱ /mode_4h1d — 4h + 1d\n"
         "⏱ /mode_all — 1h + 4h + 1d\n\n"
-        "По умолчанию алерты: <b>только снайперский SMS</b> на выбранных ТФ.\n\n"
+        "<b>Тип алертов</b> (что слать — отдельно от ТФ)\n"
+        "🎯 /alerts — меню выбора\n"
+        "🎯 /alerts_sniper — только снайпер SMS (дефолт)\n"
+        "⚠️ /alerts_ordinary — только обычные SMS\n"
+        "📨 /alerts_sms — все SMS (снайпер + обычные)\n"
+        "🚀 /alerts_all — SMS + Breakout\n\n"
         "<b>Пивоты</b>\n"
         "📐 /pivots — мастер Left → Right\n"
         "   или сразу: <code>/pivots 10 1</code> (дефолт бота)\n\n"
@@ -1750,6 +1921,15 @@ def _apply_confirmed_action(action: str, payload: dict) -> str:
         save_bot_settings(settings)
         request_wake()
         return f"⏱ Режим поиска: <b>{html.escape(', '.join(tfs))}</b>"
+    if action == "alerts":
+        filt = normalize_alert_filter(payload.get("alert_filter"))
+        settings["alert_filter"] = filt
+        settings["sniper_sms_only"] = filt == ALERT_FILTER_SNIPER
+        save_bot_settings(settings)
+        request_wake()
+        return (
+            f"🎯 Тип алертов: <b>{html.escape(alert_filter_label(filt))}</b>"
+        )
     if action == "pivots":
         left = normalize_pivot_left(payload.get("left", DEFAULT_PIVOT_LEFT))
         right = normalize_pivot_right(payload.get("right", DEFAULT_PIVOT_RIGHT))
@@ -1893,6 +2073,41 @@ def handle_telegram_message(msg: dict) -> None:
         )
         return
 
+    alert_cmds = {
+        "/alerts_sniper": ALERT_FILTER_SNIPER,
+        "/alerts_ordinary": ALERT_FILTER_ORDINARY,
+        "/alerts_sms": ALERT_FILTER_ALL_SMS,
+        "/alerts_all": ALERT_FILTER_ALL,
+    }
+    if cmd in ("/alerts", "/alert", "/filter"):
+        s_now = load_bot_settings()
+        cur = alert_filter_label(
+            normalize_alert_filter(
+                s_now.get("alert_filter"),
+                sniper_sms_only=s_now.get("sniper_sms_only"),
+            )
+        )
+        _tg_send(
+            chat_id,
+            "Выбери <b>тип алертов</b> (ТФ поиска не меняется):\n"
+            f"Сейчас: <b>{html.escape(cur)}</b>\n\n"
+            "🎯 снайпер SMS — только по тренду старших ТФ\n"
+            "⚠️ обычные SMS — ложный слом без снайпер-фильтра\n"
+            "📨 все SMS — оба вида\n"
+            "🚀 SMS + Breakout — всё подряд",
+            reply_markup=_alerts_pick_keyboard(),
+        )
+        return
+    if cmd in alert_cmds:
+        filt = alert_cmds[cmd]
+        _ask_confirm(
+            chat_id,
+            "alerts",
+            f"Тип алертов: <b>{html.escape(alert_filter_label(filt))}</b>?",
+            payload={"alert_filter": filt},
+        )
+        return
+
     _tg_send(
         chat_id,
         "Не понял команду. Открой <b>Меню</b> слева внизу или /help",
@@ -1929,6 +2144,31 @@ def handle_telegram_callback(cq: dict) -> None:
             "mode",
             f"Включить поиск сигналов на: <b>{html.escape(label)}</b>?",
             payload={"tfs": tfs},
+        )
+        return
+
+    if data.startswith("af:"):
+        key = data.split(":", 1)[1]
+        _tg_answer_callback(callback_id)
+        if key == "cancel":
+            if message_id:
+                _tg_edit(chat_id, message_id, "Выбор типа алертов отменён.")
+            return
+        if key not in ALERT_FILTERS:
+            _tg_send(chat_id, "Неизвестный тип алертов.")
+            return
+        label = alert_filter_label(key)
+        if message_id:
+            _tg_edit(
+                chat_id,
+                message_id,
+                f"Выбрано: <b>{html.escape(label)}</b>. Жди подтверждение…",
+            )
+        _ask_confirm(
+            chat_id,
+            "alerts",
+            f"Тип алертов: <b>{html.escape(label)}</b>?",
+            payload={"alert_filter": key},
         )
         return
 

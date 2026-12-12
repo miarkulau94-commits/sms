@@ -56,6 +56,12 @@ def test_send_telegram_includes_timeframe(monkeypatch):
     assert "·" in text and "4h" in text.split("·")[-1]
 
 
+def test_fmt_price_keeps_small_coin_digits():
+    assert bs._fmt_price(0.00321) == "0.003210"
+    assert "0.0032" in bs._fmt_price(0.00321)
+    assert bs._fmt_price(100.5) == "100.50"
+
+
 def test_send_telegram_sms_sniper_ok(monkeypatch):
     monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
     monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")

@@ -53,6 +53,7 @@ def test_load_settings_default_when_missing(tmp_path, monkeypatch):
     assert got["signal_tfs"] == ["1h", "4h"]
     assert got["pivot_left"] == 10
     assert got["pivot_right"] == 1
+    assert got["alert_filter"] == bs.ALERT_FILTER_SNIPER
     assert got["sniper_sms_only"] is True
     assert got["max_entry_deviation"] == pytest.approx(1.0)
 
@@ -67,8 +68,54 @@ def test_load_settings_corrupt_json_returns_default(tmp_path, monkeypatch):
     assert got["paused"] is False
     assert got["pivot_left"] == bs.DEFAULT_PIVOT_LEFT
     assert got["pivot_right"] == bs.DEFAULT_PIVOT_RIGHT
+    assert got["alert_filter"] == bs.ALERT_FILTER_SNIPER
     assert got["sniper_sms_only"] is True
     assert got["max_entry_deviation"] == pytest.approx(1.0)
+
+
+def test_normalize_alert_filter_and_migrate_from_sniper_flag():
+    assert bs.normalize_alert_filter("ordinary_sms") == bs.ALERT_FILTER_ORDINARY
+    assert bs.normalize_alert_filter("sniper") == bs.ALERT_FILTER_SNIPER
+    assert bs.normalize_alert_filter("all_sms") == bs.ALERT_FILTER_ALL_SMS
+    assert bs.normalize_alert_filter(None, sniper_sms_only=True) == bs.ALERT_FILTER_SNIPER
+    assert bs.normalize_alert_filter(None, sniper_sms_only=False) == bs.ALERT_FILTER_ALL
+    assert bs.signal_passes_alert_filter(
+        {"signal_type": "SMS", "is_sniper": True}, "sniper_sms"
+    )
+    assert not bs.signal_passes_alert_filter(
+        {"signal_type": "SMS", "is_sniper": False}, "sniper_sms"
+    )
+    assert bs.signal_passes_alert_filter(
+        {"signal_type": "SMS", "is_sniper": False}, "ordinary_sms"
+    )
+    assert not bs.signal_passes_alert_filter(
+        {"signal_type": "SMS", "is_sniper": True}, "ordinary_sms"
+    )
+    assert bs.signal_passes_alert_filter(
+        {"signal_type": "Breakout", "is_sniper": False}, "all"
+    )
+    assert not bs.signal_passes_alert_filter(
+        {"signal_type": "Breakout", "is_sniper": False}, "all_sms"
+    )
+
+
+def test_load_migrates_old_sniper_sms_only_without_alert_filter(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    path = tmp_path / "bot_settings.json"
+    path.write_text(
+        json.dumps(
+            {
+                "paused": False,
+                "signal_tfs": ["1h"],
+                "sniper_sms_only": False,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(bs, "SETTINGS_PATH", path)
+    got = bs.load_bot_settings()
+    assert got["alert_filter"] == bs.ALERT_FILTER_ALL
+    assert got["sniper_sms_only"] is False
 
 
 def test_save_settings_normalizes_invalid_tfs(tmp_path, monkeypatch):
@@ -277,6 +324,19 @@ def test_interruptible_sleep_full_duration_when_no_wake():
 # apply confirmed actions
 # ---------------------------------------------------------------------------
 
+def test_apply_alerts_filter(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(bs, "SETTINGS_PATH", tmp_path / "bot_settings.json")
+    monkeypatch.setattr(bs, "request_wake", lambda: None)
+    msg = bs._apply_confirmed_action(
+        "alerts", {"alert_filter": bs.ALERT_FILTER_ORDINARY}
+    )
+    assert "обычн" in msg.lower()
+    loaded = bs.load_bot_settings()
+    assert loaded["alert_filter"] == bs.ALERT_FILTER_ORDINARY
+    assert loaded["sniper_sms_only"] is False
+
+
 def test_apply_pause_resume_mode_pivots(tmp_path, monkeypatch):
     monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
     monkeypatch.setattr(bs, "SETTINGS_PATH", tmp_path / "bot_settings.json")
@@ -340,6 +400,11 @@ def test_bot_menu_commands_list():
         "mode_1h4h",
         "mode_4h1d",
         "mode_all",
+        "alerts",
+        "alerts_sniper",
+        "alerts_ordinary",
+        "alerts_sms",
+        "alerts_all",
         "pivots",
         "deviation",
         "help",
@@ -348,20 +413,24 @@ def test_bot_menu_commands_list():
     assert bs.DEFAULT_PIVOT_RIGHT == 1
     for item in bs.BOT_MENU_COMMANDS:
         assert 3 <= len(item["description"]) <= 256
-        assert any(ch in item["description"] for ch in "📊⏸▶️⏱📐📏❓")
+        assert any(ch in item["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐📏❓")
 
 
 def test_bot_menu_descriptions_have_hints():
     by_cmd = {c["command"]: c["description"] for c in bs.BOT_MENU_COMMANDS}
-    assert "Статус" in by_cmd["status"] and "пивот" in by_cmd["status"].lower()
+    assert "Статус" in by_cmd["status"]
     assert "Пауза" in by_cmd["pause"]
     assert "Снять паузу" in by_cmd["resume"] or "сканир" in by_cmd["resume"].lower()
-    assert "снайпер" in by_cmd["mode_1h"].lower() and "4h" in by_cmd["mode_1h"]
-    assert "снайпер" in by_cmd["mode_4h"].lower() and "1d" in by_cmd["mode_4h"]
-    assert "без старшего" in by_cmd["mode_1d"].lower()
+    assert "1h" in by_cmd["mode_1h"]
+    assert "4h" in by_cmd["mode_4h"]
+    assert "1d" in by_cmd["mode_1d"]
     assert "1h" in by_cmd["mode_1h4h"] and "4h" in by_cmd["mode_1h4h"]
     assert "4h" in by_cmd["mode_4h1d"] and "1d" in by_cmd["mode_4h1d"]
     assert "1h" in by_cmd["mode_all"]
+    assert "снайпер" in by_cmd["alerts_sniper"].lower()
+    assert "обычн" in by_cmd["alerts_ordinary"].lower()
+    assert "SMS" in by_cmd["alerts_sms"]
+    assert "Breakout" in by_cmd["alerts_all"]
     assert "10/1" in by_cmd["pivots"] or "10 / 1" in by_cmd["pivots"]
     assert "Entry" in by_cmd["deviation"] or "отклон" in by_cmd["deviation"].lower()
     assert "Справка" in by_cmd["help"]
@@ -415,7 +484,9 @@ def test_status_and_help_text(monkeypatch):
     assert "/pause" in help_t and "Подтвердить" in help_t
     assert "/pivots" in help_t
     assert "/deviation" in help_t
+    assert "/alerts_sniper" in help_t and "/alerts_ordinary" in help_t
     assert "☰ Меню" in help_t or "Меню" in help_t
+    assert "Тип алертов" in st
 
 
 def test_new_confirm_token_expires_old(monkeypatch):
@@ -941,6 +1012,45 @@ def test_scan_sends_when_price_near_entry(monkeypatch):
     assert "BTC/USDT:USDT" in bs.last_signal_time
 
 
+def test_scan_ordinary_filter_skips_sniper(monkeypatch):
+    monkeypatch.setattr(bs, "last_signal_time", {})
+    monkeypatch.setattr(bs, "paused_symbols", {})
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {
+            "paused": False,
+            "signal_tfs": ["1h"],
+            "alert_filter": bs.ALERT_FILTER_ORDINARY,
+            "max_entry_deviation": 5.0,
+        },
+    )
+    df = make_ohlcv(n=60)
+    px = float(df["close"].iloc[-1])
+    sig = {
+        "symbol": "BTC/USDT:USDT",
+        "signal_type": "SMS",
+        "direction": "bullish",
+        "entry": px,
+        "stop": px * 0.99,
+        "tp": px * 1.01,
+        "timestamp": df["timestamp"].iloc[-1],
+        "volume": 1.0,
+    }
+    # trends match → sniper → ordinary filter drops
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=["BTC/USDT:USDT"]), patch(
+        "bingx_scanner.update_data", return_value=df
+    ), patch("bingx_scanner.find_sms_signals", return_value=[sig]), patch(
+        "bingx_scanner.find_breaker_signals", return_value=[]
+    ), patch("bingx_scanner.get_trend", return_value="bullish"), patch(
+        "bingx_scanner.fetch_last_price", return_value=px
+    ), patch(
+        "bingx_scanner.send_telegram_alert", return_value=True
+    ) as send, patch("bingx_scanner.rate_limit_sleep"):
+        bs.scan_all_markets(MagicMock())
+    send.assert_not_called()
+
+
 def test_scan_sniper_sms_only_skips_ordinary(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(bs, "paused_symbols", {})
@@ -950,6 +1060,7 @@ def test_scan_sniper_sms_only_skips_ordinary(monkeypatch):
         lambda: {
             "paused": False,
             "signal_tfs": ["1h"],
+            "alert_filter": bs.ALERT_FILTER_SNIPER,
             "sniper_sms_only": True,
             "max_entry_deviation": 5.0,
         },

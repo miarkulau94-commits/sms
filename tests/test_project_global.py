@@ -57,6 +57,8 @@ REQUIRED_SCANNER_FUNCS = [
     "normalize_pivot_left",
     "normalize_pivot_right",
     "normalize_max_entry_deviation_pct",
+    "normalize_alert_filter",
+    "signal_passes_alert_filter",
     "entry_deviation_exceeded",
     "fetch_last_price",
     "_default_settings",
@@ -117,6 +119,7 @@ def test_constants_defined():
     assert bs.DEFAULT_PIVOT_RIGHT == 1
     assert bs.DEFAULT_BOT_SETTINGS["signal_tfs"] == ["1h", "4h"]
     assert bs.DEFAULT_BOT_SETTINGS["sniper_sms_only"] is True
+    assert bs.DEFAULT_BOT_SETTINGS["alert_filter"] == bs.ALERT_FILTER_SNIPER
     assert bs.DEFAULT_BOT_SETTINGS["pivot_left"] == 10
     assert "pivots" in {c["command"] for c in bs.BOT_MENU_COMMANDS}
 
