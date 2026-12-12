@@ -59,6 +59,9 @@ PROJECT_SCANNER_API = [
     "signal_passes_alert_filter",
     "scan_cadence_tf",
     "data_tfs_needed",
+    "normalize_tp_rr",
+    "normalize_stop_buffer_pct",
+    "levels_from_structure",
     "entry_deviation_exceeded",
     "fetch_last_price",
     "_default_settings",
@@ -259,12 +262,14 @@ def test_bot_menu_commands_include_pivots_and_modes():
         "alerts_sms",
         "alerts_all",
         "pivots",
+        "rr",
+        "stop_buf",
         "deviation",
         "help",
     } <= cmds
     # визуальные подсказки в description
     assert all(
-        any(ch in c["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐📏❓")
+        any(ch in c["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡📏❓")
         for c in bs.BOT_MENU_COMMANDS
     )
 

@@ -227,6 +227,8 @@ systemctl status sms-bot --no-pager
 | ⚠️ Только обычные SMS | `/alerts_ordinary` |
 | 📨 Все SMS / 🚀 SMS+Breakout | `/alerts_sms` / `/alerts_all` |
 | 📐 Пивоты Left/Right (дефолт 10/1) | `/pivots` |
+| 💰 Прибыль RR 1:N (TP = N×риск) | `/rr` |
+| 🛡 Буфер стопа за пивотом (%) | `/stop_buf` |
 | 📏 Отклонение от Entry (%) | `/deviation` |
 | ❓ Справка | `/help` |
 

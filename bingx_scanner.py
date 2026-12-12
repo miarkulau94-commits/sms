@@ -74,6 +74,12 @@ def _default_max_entry_deviation_pct() -> float:
 
 DEFAULT_MAX_ENTRY_DEVIATION_PCT = _default_max_entry_deviation_pct()
 
+# Риск/прибыль: стоп за структурой + TP = N × риск (RR 1:N)
+DEFAULT_TP_RR = 2.0
+TP_RR_MIN, TP_RR_MAX = 0.5, 10.0
+DEFAULT_STOP_BUFFER_PCT = 0.2  # % за пивотом/блоком
+STOP_BUFFER_PCT_MIN, STOP_BUFFER_PCT_MAX = 0.05, 2.0
+
 # Тип алертов (независимо от /mode_* таймфреймов поиска)
 ALERT_FILTER_SNIPER = "sniper_sms"
 ALERT_FILTER_ORDINARY = "ordinary_sms"
@@ -102,6 +108,8 @@ DEFAULT_BOT_SETTINGS: dict = {
     # совместимость со старыми settings / тестами
     "sniper_sms_only": True,
     "max_entry_deviation": DEFAULT_MAX_ENTRY_DEVIATION_PCT,
+    "tp_rr": DEFAULT_TP_RR,
+    "stop_buffer_pct": DEFAULT_STOP_BUFFER_PCT,
 }
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
@@ -472,10 +480,12 @@ def find_sms_signals(
     only_last: bool = True,
     vol_sma: int = 20,
     vol_mult: float = 1.1,
+    stop_buffer_pct: float = DEFAULT_STOP_BUFFER_PCT,
+    tp_rr: float = DEFAULT_TP_RR,
 ) -> list[dict]:
     """
     SMS (Failed Swing) — сигнал в момент пивота h2/l2 (без ожидания BOS).
-    Entry = close свечи пивота; объём проверяется на этой же свече.
+    Entry = close свечи пивота; Stop за пивотом; TP = риск × tp_rr.
     only_last: паттерн только что подтверждён (confirm bar = последняя закрытая свеча).
     """
     required = {"timestamp", "open", "high", "low", "close", "volume"}
@@ -517,14 +527,23 @@ def find_sms_signals(
                 continue
             entry = float(work["close"].iloc[j])
             pivot_high = float(work["high"].iloc[j])
+            stop, tp = levels_from_structure(
+                "bearish",
+                entry,
+                pivot_high,
+                stop_buffer_pct=stop_buffer_pct,
+                tp_rr=tp_rr,
+            )
             signals.append(
                 {
                     "symbol": symbol,
                     "signal_type": "SMS",
                     "direction": "bearish",
                     "entry": entry,
-                    "stop": pivot_high * 1.002,
-                    "tp": entry * 0.98,
+                    "stop": stop,
+                    "tp": tp,
+                    "tp_rr": normalize_tp_rr(tp_rr),
+                    "stop_buffer_pct": normalize_stop_buffer_pct(stop_buffer_pct),
                     "volume": float(work["volume"].iloc[j]),
                     "timestamp": work["timestamp"].iloc[j],
                 }
@@ -542,14 +561,23 @@ def find_sms_signals(
                 continue
             entry = float(work["close"].iloc[j])
             pivot_low = float(work["low"].iloc[j])
+            stop, tp = levels_from_structure(
+                "bullish",
+                entry,
+                pivot_low,
+                stop_buffer_pct=stop_buffer_pct,
+                tp_rr=tp_rr,
+            )
             signals.append(
                 {
                     "symbol": symbol,
                     "signal_type": "SMS",
                     "direction": "bullish",
                     "entry": entry,
-                    "stop": pivot_low * 0.998,
-                    "tp": entry * 1.02,
+                    "stop": stop,
+                    "tp": tp,
+                    "tp_rr": normalize_tp_rr(tp_rr),
+                    "stop_buffer_pct": normalize_stop_buffer_pct(stop_buffer_pct),
                     "volume": float(work["volume"].iloc[j]),
                     "timestamp": work["timestamp"].iloc[j],
                 }
@@ -694,6 +722,8 @@ def find_breaker_signals(
     left: int = DEFAULT_PIVOT_LEFT,
     right: int = DEFAULT_PIVOT_RIGHT,
     only_last: bool = True,
+    stop_buffer_pct: float = DEFAULT_STOP_BUFFER_PCT,
+    tp_rr: float = DEFAULT_TP_RR,
 ) -> list[dict]:
     """
     Breakout & Close: пробой блока с закреплением после последнего BOS.
@@ -803,14 +833,25 @@ def find_breaker_signals(
                         if not _volume_ok(j):
                             continue
                         entry = block_low
+                        stop, tp = levels_from_structure(
+                            "bearish",
+                            entry,
+                            block_high,
+                            stop_buffer_pct=stop_buffer_pct,
+                            tp_rr=tp_rr,
+                        )
                         signals.append(
                             {
                                 "symbol": symbol,
                                 "signal_type": "Breakout",
                                 "direction": "bearish",
                                 "entry": entry,
-                                "stop": block_high * 1.002,
-                                "tp": entry * 0.98,
+                                "stop": stop,
+                                "tp": tp,
+                                "tp_rr": normalize_tp_rr(tp_rr),
+                                "stop_buffer_pct": normalize_stop_buffer_pct(
+                                    stop_buffer_pct
+                                ),
                                 "volume": float(work["volume"].iloc[j]),
                                 "timestamp": work["timestamp"].iloc[j],
                             }
@@ -836,14 +877,25 @@ def find_breaker_signals(
                         if not _volume_ok(j):
                             continue
                         entry = block_high
+                        stop, tp = levels_from_structure(
+                            "bullish",
+                            entry,
+                            block_low,
+                            stop_buffer_pct=stop_buffer_pct,
+                            tp_rr=tp_rr,
+                        )
                         signals.append(
                             {
                                 "symbol": symbol,
                                 "signal_type": "Breakout",
                                 "direction": "bullish",
                                 "entry": entry,
-                                "stop": block_low * 0.998,
-                                "tp": entry * 1.02,
+                                "stop": stop,
+                                "tp": tp,
+                                "tp_rr": normalize_tp_rr(tp_rr),
+                                "stop_buffer_pct": normalize_stop_buffer_pct(
+                                    stop_buffer_pct
+                                ),
                                 "volume": float(work["volume"].iloc[j]),
                                 "timestamp": work["timestamp"].iloc[j],
                             }
@@ -918,6 +970,52 @@ def normalize_max_entry_deviation_pct(value) -> float:
         MAX_ENTRY_DEVIATION_PCT_MIN,
         min(MAX_ENTRY_DEVIATION_PCT_MAX, v),
     )
+
+
+def normalize_tp_rr(value) -> float:
+    """Множитель TP к риску (RR 1:N), диапазон 0.5…10."""
+    try:
+        rr = float(value)
+    except (TypeError, ValueError):
+        rr = DEFAULT_TP_RR
+    return max(TP_RR_MIN, min(TP_RR_MAX, rr))
+
+
+def normalize_stop_buffer_pct(value) -> float:
+    """Буфер стопа за пивотом/блоком в %, диапазон 0.05…2.0."""
+    try:
+        pct = float(value)
+    except (TypeError, ValueError):
+        pct = DEFAULT_STOP_BUFFER_PCT
+    return max(STOP_BUFFER_PCT_MIN, min(STOP_BUFFER_PCT_MAX, pct))
+
+
+def levels_from_structure(
+    direction: str,
+    entry: float,
+    structure_price: float,
+    *,
+    stop_buffer_pct: float = DEFAULT_STOP_BUFFER_PCT,
+    tp_rr: float = DEFAULT_TP_RR,
+) -> tuple[float, float]:
+    """
+    Stop за структурой + TP по RR.
+    long: stop ниже structure; short: stop выше structure.
+    """
+    entry_f = float(entry)
+    struct = float(structure_price)
+    buf = normalize_stop_buffer_pct(stop_buffer_pct) / 100.0
+    rr = normalize_tp_rr(tp_rr)
+    d = str(direction).lower()
+    if d in ("bullish", "long"):
+        stop = struct * (1.0 - buf)
+        risk = abs(entry_f - stop)
+        tp = entry_f + risk * rr
+    else:
+        stop = struct * (1.0 + buf)
+        risk = abs(entry_f - stop)
+        tp = entry_f - risk * rr
+    return float(stop), float(tp)
 
 
 def entry_deviation_exceeded(entry: float, price: float, max_pct: float) -> bool:
@@ -1041,6 +1139,10 @@ def _default_settings() -> dict:
                 DEFAULT_BOT_SETTINGS["max_entry_deviation"]
             )
         ),
+        "tp_rr": float(normalize_tp_rr(DEFAULT_BOT_SETTINGS["tp_rr"])),
+        "stop_buffer_pct": float(
+            normalize_stop_buffer_pct(DEFAULT_BOT_SETTINGS["stop_buffer_pct"])
+        ),
     }
 
 
@@ -1085,6 +1187,15 @@ def load_bot_settings() -> dict:
                                 DEFAULT_BOT_SETTINGS["max_entry_deviation"],
                             )
                         ),
+                        "tp_rr": normalize_tp_rr(
+                            raw.get("tp_rr", DEFAULT_BOT_SETTINGS["tp_rr"])
+                        ),
+                        "stop_buffer_pct": normalize_stop_buffer_pct(
+                            raw.get(
+                                "stop_buffer_pct",
+                                DEFAULT_BOT_SETTINGS["stop_buffer_pct"],
+                            )
+                        ),
                     }
         except Exception as exc:
             print(f"[warn] load_bot_settings: {exc}")
@@ -1125,6 +1236,15 @@ def save_bot_settings(settings: dict) -> dict:
             settings.get(
                 "max_entry_deviation",
                 DEFAULT_BOT_SETTINGS["max_entry_deviation"],
+            )
+        ),
+        "tp_rr": normalize_tp_rr(
+            settings.get("tp_rr", DEFAULT_BOT_SETTINGS["tp_rr"])
+        ),
+        "stop_buffer_pct": normalize_stop_buffer_pct(
+            settings.get(
+                "stop_buffer_pct",
+                DEFAULT_BOT_SETTINGS["stop_buffer_pct"],
             )
         ),
     }
@@ -1302,6 +1422,10 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     DEFAULT_BOT_SETTINGS["max_entry_deviation"],
                 )
             )
+            tp_rr = normalize_tp_rr(live.get("tp_rr", DEFAULT_TP_RR))
+            stop_buffer_pct = normalize_stop_buffer_pct(
+                live.get("stop_buffer_pct", DEFAULT_STOP_BUFFER_PCT)
+            )
             scan_tfs_label = ", ".join(signal_tfs)
             need_tfs = data_tfs_needed(signal_tfs)
             cadence_tf = scan_cadence_tf(signal_tfs)
@@ -1369,6 +1493,8 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     only_last=True,
                     left=pivot_left,
                     right=pivot_right,
+                    stop_buffer_pct=stop_buffer_pct,
+                    tp_rr=tp_rr,
                 )
                 brk: list[dict] = []
                 if include_breakout:
@@ -1378,6 +1504,8 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                         only_last=True,
                         left=pivot_left,
                         right=pivot_right,
+                        stop_buffer_pct=stop_buffer_pct,
+                        tp_rr=tp_rr,
                     )
                 for sig in list(sms) + list(brk):
                     item = dict(sig)
@@ -1569,6 +1697,12 @@ def send_telegram_alert(signal: dict) -> bool:
             f"Тренд 1Ч: {trend_1h_html}",
             f"Вход (Entry): {_fmt_price(signal['entry'])}",
         ]
+        if signal.get("tp_rr") is not None or signal.get("stop_buffer_pct") is not None:
+            rr_v = normalize_tp_rr(signal.get("tp_rr", DEFAULT_TP_RR))
+            buf_v = normalize_stop_buffer_pct(
+                signal.get("stop_buffer_pct", DEFAULT_STOP_BUFFER_PCT)
+            )
+            lines.append(f"Риск/прибыль: RR 1:{rr_v:g}, буфер стопа {buf_v:g}%")
         if signal.get("price_now") is not None:
             price_now = float(signal["price_now"])
             dev_pct = float(signal.get("entry_deviation_pct", 0.0))
@@ -1659,6 +1793,8 @@ BOT_MENU_COMMANDS: list[dict[str, str]] = [
     {"command": "alerts_sms", "description": "📨 Все SMS (снайпер+обычные)"},
     {"command": "alerts_all", "description": "🚀 SMS + Breakout"},
     {"command": "pivots", "description": "📐 Пивоты Left/Right (дефолт 10/1)"},
+    {"command": "rr", "description": "💰 Прибыль RR 1:N (TP = N×риск)"},
+    {"command": "stop_buf", "description": "🛡 Буфер стопа за пивотом (%)"},
     {"command": "deviation", "description": "📏 Отклонение от Entry (макс. %)"},
     {"command": "help", "description": "❓ Справка по командам и подтверждению"},
 ]
@@ -1869,6 +2005,10 @@ def _settings_status_text() -> str:
     max_dev = normalize_max_entry_deviation_pct(
         s.get("max_entry_deviation", DEFAULT_MAX_ENTRY_DEVIATION_PCT)
     )
+    tp_rr = normalize_tp_rr(s.get("tp_rr", DEFAULT_TP_RR))
+    stop_buf = normalize_stop_buffer_pct(
+        s.get("stop_buffer_pct", DEFAULT_STOP_BUFFER_PCT)
+    )
     sleep_s = seconds_until_next_selected_candles(signal_tfs)
     return (
         f"<b>Статус бота</b>\n"
@@ -1879,6 +2019,8 @@ def _settings_status_text() -> str:
         f"Каденс скана: <b>{html.escape(cadence)}</b> "
         f"(1h≈час, 4h≈4ч, 1d≈сутки)\n"
         f"Pivot: Left=<b>{left}</b> Right=<b>{right}</b>\n"
+        f"Риск/прибыль: RR <b>1:{tp_rr:g}</b>, "
+        f"буфер стопа <b>{stop_buf:g}%</b>\n"
         f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
         f"До следующего скана: ~{sleep_s / 60:.0f} мин\n"
         f"Снайпер: 1h→4h+1d; 4h→1d; 1d→снайпера нет\n"
@@ -1911,11 +2053,16 @@ def _help_text() -> str:
         "<b>Пивоты</b>\n"
         "📐 /pivots — мастер Left → Right\n"
         "   или сразу: <code>/pivots 10 1</code> (дефолт бота)\n\n"
+        "<b>Риск и прибыль</b>\n"
+        "💰 /rr — TP как N×риск (RR 1:N), дефолт 2\n"
+        "   пример: <code>/rr 2</code> или <code>/rr 1.5</code> (0.5…10)\n"
+        "🛡 /stop_buf — буфер стопа за пивотом %\n"
+        "   пример: <code>/stop_buf 0.2</code> (0.05…2.0)\n\n"
         "<b>Entry</b>\n"
         "📏 /deviation — макс. отклонение цены от Entry\n"
         "   пример: <code>/deviation 1.5</code> (0.1…5.0%)\n\n"
         "⚠️ Смена настроек — только после «✅ Подтвердить» (60 сек).\n"
-        "💾 CSV 1h/4h/1d качаются всегда; в меню меняется поиск и пивоты."
+        "💾 CSV качаются по каденсу режима; поиск и алерты — из меню."
     )
 
 
@@ -1987,6 +2134,20 @@ def _apply_confirmed_action(action: str, payload: dict) -> str:
         save_bot_settings(settings)
         request_wake()
         return f"📏 Отклонение от Entry: <b>{pct:.1f}%</b>"
+    if action == "rr":
+        rr = normalize_tp_rr(payload.get("tp_rr", DEFAULT_TP_RR))
+        settings["tp_rr"] = rr
+        save_bot_settings(settings)
+        request_wake()
+        return f"💰 Прибыль RR: <b>1:{rr:g}</b> (TP = {rr:g}×риск)"
+    if action == "stop_buf":
+        buf = normalize_stop_buffer_pct(
+            payload.get("stop_buffer_pct", DEFAULT_STOP_BUFFER_PCT)
+        )
+        settings["stop_buffer_pct"] = buf
+        save_bot_settings(settings)
+        request_wake()
+        return f"🛡 Буфер стопа: <b>{buf:g}%</b> за пивотом/блоком"
     return "Неизвестное действие."
 
 
@@ -2091,6 +2252,82 @@ def handle_telegram_message(msg: dict) -> None:
             "deviation",
             f"Установить отклонение от Entry: <b>{pct:.1f}%</b>?",
             payload={"max_entry_deviation": pct},
+        )
+        return
+
+    if cmd in ("/rr", "/profit", "/tp_rr"):
+        parts = text.split()
+        s = load_bot_settings()
+        current = normalize_tp_rr(s.get("tp_rr", DEFAULT_TP_RR))
+        if len(parts) < 2:
+            _tg_send(
+                chat_id,
+                f"Текущая прибыль RR: <b>1:{current:g}</b> "
+                f"(TP = {current:g}×риск от стопа).\n"
+                f"Изменить: <code>/rr 2</code> или <code>/rr 1.5</code>\n"
+                f"(допустимо {TP_RR_MIN}…{TP_RR_MAX})",
+            )
+            return
+        try:
+            raw_rr = float(parts[1].replace(",", "."))
+        except ValueError:
+            _tg_send(
+                chat_id,
+                "Нужно число, например <code>/rr 2</code> "
+                f"(от {TP_RR_MIN} до {TP_RR_MAX}).",
+            )
+            return
+        if not (TP_RR_MIN <= raw_rr <= TP_RR_MAX):
+            _tg_send(
+                chat_id,
+                f"Значение вне диапазона: нужно {TP_RR_MIN}…{TP_RR_MAX}.",
+            )
+            return
+        rr = normalize_tp_rr(raw_rr)
+        _ask_confirm(
+            chat_id,
+            "rr",
+            f"Установить прибыль RR <b>1:{rr:g}</b> (TP = {rr:g}×риск)?",
+            payload={"tp_rr": rr},
+        )
+        return
+
+    if cmd in ("/stop_buf", "/risk", "/stop_buffer"):
+        parts = text.split()
+        s = load_bot_settings()
+        current = normalize_stop_buffer_pct(
+            s.get("stop_buffer_pct", DEFAULT_STOP_BUFFER_PCT)
+        )
+        if len(parts) < 2:
+            _tg_send(
+                chat_id,
+                f"Текущий буфер стопа: <b>{current:g}%</b> за пивотом/блоком.\n"
+                f"Изменить: <code>/stop_buf 0.2</code>\n"
+                f"(допустимо {STOP_BUFFER_PCT_MIN}…{STOP_BUFFER_PCT_MAX})",
+            )
+            return
+        try:
+            raw_buf = float(parts[1].replace(",", "."))
+        except ValueError:
+            _tg_send(
+                chat_id,
+                "Нужно число, например <code>/stop_buf 0.2</code> "
+                f"(от {STOP_BUFFER_PCT_MIN} до {STOP_BUFFER_PCT_MAX}).",
+            )
+            return
+        if not (STOP_BUFFER_PCT_MIN <= raw_buf <= STOP_BUFFER_PCT_MAX):
+            _tg_send(
+                chat_id,
+                f"Значение вне диапазона: нужно "
+                f"{STOP_BUFFER_PCT_MIN}…{STOP_BUFFER_PCT_MAX}%.",
+            )
+            return
+        buf = normalize_stop_buffer_pct(raw_buf)
+        _ask_confirm(
+            chat_id,
+            "stop_buf",
+            f"Установить буфер стопа: <b>{buf:g}%</b>?",
+            payload={"stop_buffer_pct": buf},
         )
         return
 

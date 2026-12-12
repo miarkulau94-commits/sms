@@ -56,6 +56,23 @@ def test_send_telegram_includes_timeframe(monkeypatch):
     assert "·" in text and "4h" in text.split("·")[-1]
 
 
+def test_send_telegram_includes_rr_line(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token123")
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "chat1")
+    resp = MagicMock()
+    resp.ok = True
+    resp.json.return_value = {"ok": True}
+    with patch("bingx_scanner.requests.post", return_value=resp) as post, patch(
+        "bingx_scanner.rate_limit_sleep"
+    ):
+        assert bs.send_telegram_alert(
+            _base_signal(tp_rr=2.0, stop_buffer_pct=0.2, timeframe="1h")
+        ) is True
+    text = post.call_args.kwargs["json"]["text"]
+    assert "Риск/прибыль" in text
+    assert "1:2" in text
+
+
 def test_fmt_price_keeps_small_coin_digits():
     assert bs._fmt_price(0.00321) == "0.003210"
     assert "0.0032" in bs._fmt_price(0.00321)

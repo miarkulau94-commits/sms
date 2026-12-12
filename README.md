@@ -41,10 +41,13 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 | ⚠️ `/alerts_ordinary` | только обычные SMS |
 | 📨 `/alerts_sms` `/alerts_all` | все SMS / SMS+Breakout |
 | 📐 `/pivots` | Pivot Left/Right (дефолт **10/1**) |
+| 💰 `/rr` | Прибыль RR 1:N (TP = N×риск), дефолт **2** |
+| 🛡 `/stop_buf` | Буфер стопа за пивотом %, дефолт **0.2** |
 | 📏 `/deviation` | Макс. отклонение тикера от Entry (%) |
 | ❓ `/help` | справка |
 
-**ТФ и тип алертов независимы:** сначала `/mode_*` (где искать), потом `/alerts_*` (что слать).
+**ТФ и тип алертов независимы:** `/mode_*` (где искать), `/alerts_*` (что слать).  
+**Риск/прибыль:** стоп за структурой (+ буфер), TP = расстояние до стопа × RR.
 
 Настройки: `data/bot_settings.json` (не в git):
 
@@ -56,7 +59,9 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
   "pivot_right": 1,
   "alert_filter": "sniper_sms",
   "sniper_sms_only": true,
-  "max_entry_deviation": 1.0
+  "max_entry_deviation": 1.0,
+  "tp_rr": 2.0,
+  "stop_buffer_pct": 0.2
 }
 ```
 

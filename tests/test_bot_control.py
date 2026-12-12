@@ -56,6 +56,8 @@ def test_load_settings_default_when_missing(tmp_path, monkeypatch):
     assert got["alert_filter"] == bs.ALERT_FILTER_SNIPER
     assert got["sniper_sms_only"] is True
     assert got["max_entry_deviation"] == pytest.approx(1.0)
+    assert got["tp_rr"] == pytest.approx(2.0)
+    assert got["stop_buffer_pct"] == pytest.approx(0.2)
 
 
 def test_load_settings_corrupt_json_returns_default(tmp_path, monkeypatch):
@@ -147,6 +149,34 @@ def test_normalize_max_entry_deviation_pct():
     assert bs.entry_deviation_exceeded(100.0, 102.0, 1.0) is True
     assert bs.entry_deviation_exceeded(100.0, 99.0, 1.0) is False
     assert bs.entry_deviation_exceeded(100.0, 98.0, 1.0) is True
+
+
+def test_normalize_tp_rr_and_stop_buffer():
+    assert bs.normalize_tp_rr(2) == pytest.approx(2.0)
+    assert bs.normalize_tp_rr(0.1) == pytest.approx(0.5)
+    assert bs.normalize_tp_rr(99) == pytest.approx(10.0)
+    assert bs.normalize_tp_rr("x") == pytest.approx(2.0)
+    assert bs.normalize_stop_buffer_pct(0.2) == pytest.approx(0.2)
+    assert bs.normalize_stop_buffer_pct(0.01) == pytest.approx(0.05)
+    assert bs.normalize_stop_buffer_pct(9) == pytest.approx(2.0)
+
+
+def test_levels_from_structure_rr():
+    # long: entry 100, structure low 98 → stop 98*0.998, risk≈2.196, tp=100+2*risk
+    stop, tp = bs.levels_from_structure(
+        "bullish", 100.0, 98.0, stop_buffer_pct=0.2, tp_rr=2.0
+    )
+    assert stop < 98.0
+    assert tp > 100.0
+    risk = abs(100.0 - stop)
+    assert abs(tp - (100.0 + risk * 2.0)) < 1e-9
+    stop_s, tp_s = bs.levels_from_structure(
+        "bearish", 100.0, 102.0, stop_buffer_pct=0.2, tp_rr=1.5
+    )
+    assert stop_s > 102.0
+    assert tp_s < 100.0
+    risk_s = abs(100.0 - stop_s)
+    assert abs(tp_s - (100.0 - risk_s * 1.5)) < 1e-9
 
 
 def test_fetch_last_price_ok_and_errors():
@@ -337,6 +367,18 @@ def test_apply_alerts_filter(tmp_path, monkeypatch):
     assert loaded["sniper_sms_only"] is False
 
 
+def test_apply_rr_and_stop_buf(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(bs, "SETTINGS_PATH", tmp_path / "bot_settings.json")
+    monkeypatch.setattr(bs, "request_wake", lambda: None)
+    msg = bs._apply_confirmed_action("rr", {"tp_rr": 3.0})
+    assert "1:3" in msg or "3" in msg
+    assert bs.load_bot_settings()["tp_rr"] == pytest.approx(3.0)
+    msg2 = bs._apply_confirmed_action("stop_buf", {"stop_buffer_pct": 0.5})
+    assert "0.5" in msg2
+    assert bs.load_bot_settings()["stop_buffer_pct"] == pytest.approx(0.5)
+
+
 def test_apply_pause_resume_mode_pivots(tmp_path, monkeypatch):
     monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
     monkeypatch.setattr(bs, "SETTINGS_PATH", tmp_path / "bot_settings.json")
@@ -406,6 +448,8 @@ def test_bot_menu_commands_list():
         "alerts_sms",
         "alerts_all",
         "pivots",
+        "rr",
+        "stop_buf",
         "deviation",
         "help",
     ]
@@ -413,7 +457,7 @@ def test_bot_menu_commands_list():
     assert bs.DEFAULT_PIVOT_RIGHT == 1
     for item in bs.BOT_MENU_COMMANDS:
         assert 3 <= len(item["description"]) <= 256
-        assert any(ch in item["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐📏❓")
+        assert any(ch in item["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡📏❓")
 
 
 def test_bot_menu_descriptions_have_hints():
@@ -432,6 +476,8 @@ def test_bot_menu_descriptions_have_hints():
     assert "SMS" in by_cmd["alerts_sms"]
     assert "Breakout" in by_cmd["alerts_all"]
     assert "10/1" in by_cmd["pivots"] or "10 / 1" in by_cmd["pivots"]
+    assert "RR" in by_cmd["rr"] or "риск" in by_cmd["rr"].lower() or "TP" in by_cmd["rr"]
+    assert "стоп" in by_cmd["stop_buf"].lower() or "буфер" in by_cmd["stop_buf"].lower()
     assert "Entry" in by_cmd["deviation"] or "отклон" in by_cmd["deviation"].lower()
     assert "Справка" in by_cmd["help"]
     # чужих команд в меню быть не должно
@@ -485,10 +531,12 @@ def test_status_and_help_text(monkeypatch):
     assert "/pivots" in help_t
     assert "/deviation" in help_t
     assert "/alerts_sniper" in help_t and "/alerts_ordinary" in help_t
+    assert "/rr" in help_t and "/stop_buf" in help_t
     assert "☰ Меню" in help_t or "Меню" in help_t
     assert "Тип алертов" in st
     assert "Каденс скана" in st and "4h" in st
     assert "Скачивание CSV" in st and "1d" in st
+    assert "Риск/прибыль" in st or "RR" in st
 
 
 def test_new_confirm_token_expires_old(monkeypatch):
