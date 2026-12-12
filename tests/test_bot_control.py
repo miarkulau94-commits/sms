@@ -487,6 +487,8 @@ def test_status_and_help_text(monkeypatch):
     assert "/alerts_sniper" in help_t and "/alerts_ordinary" in help_t
     assert "☰ Меню" in help_t or "Меню" in help_t
     assert "Тип алертов" in st
+    assert "Каденс скана" in st and "4h" in st
+    assert "Скачивание CSV" in st and "1d" in st
 
 
 def test_new_confirm_token_expires_old(monkeypatch):

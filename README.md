@@ -172,7 +172,8 @@ pytest -q
 | Скан рынков | `test_scan.py` |
 | Умный сон по ТФ | `test_sleep_cycle.py` |
 | Меню, пауза, mode, pivots, deviation, confirm | `test_bot_control.py` |
-| Пауза/режим mid-scan, сон 4h/1d, Entry filter | `test_live_controls.py` |
+| Пауза/режим mid-scan, каденс/CSV, Entry filter | `test_live_controls.py` |
+| Сон по каденсу ТФ | `test_sleep_cycle.py` |
 | Матрица API всего сканера + `run_bot` | `test_coverage_matrix.py` |
 | Глобальный smoke + strict `only_last` | `test_project_global.py` |
 | `send_history` / `test_history` | `test_history_scripts.py` |

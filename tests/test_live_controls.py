@@ -38,6 +38,21 @@ def test_scan_cadence_and_data_tfs_by_mode():
     assert bs.data_tfs_needed(["4h"]) == ["4h", "1d"]
     assert bs.data_tfs_needed(["1d"]) == ["1d"]
     assert bs.data_tfs_needed(["1h", "4h"]) == ["1h", "4h", "1d"]
+    assert bs.data_tfs_needed(["4h", "1d"]) == ["4h", "1d"]
+    assert bs.data_tfs_needed(["1h", "4h", "1d"]) == ["1h", "4h", "1d"]
+
+
+def test_sleep_follows_scan_cadence_not_extra_htf():
+    """Сон по каденсу режима: 4h+1d → как 4h; 1d → как 1d; не как 1h."""
+    now = datetime(2026, 12, 6, 12, 0, 0)
+    sleep_4h1d = bs.seconds_until_next_selected_candles(
+        ["4h", "1d"], now=now, buffer_seconds=60
+    )
+    sleep_4h = bs.seconds_until_next_tf_candle("4h", now=now, buffer_seconds=60)
+    sleep_1d = bs.seconds_until_next_selected_candles(["1d"], now=now, buffer_seconds=60)
+    assert abs(sleep_4h1d - sleep_4h) < 1e-6
+    assert sleep_1d > 11 * 3600
+    assert sleep_4h1d < sleep_1d
 
 
 def test_scan_1d_mode_downloads_only_1d(monkeypatch):
