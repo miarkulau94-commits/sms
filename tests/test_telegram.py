@@ -46,10 +46,14 @@ def test_send_telegram_includes_timeframe(monkeypatch):
     with patch("bingx_scanner.requests.post", return_value=resp) as post, patch(
         "bingx_scanner.rate_limit_sleep"
     ):
-        assert bs.send_telegram_alert(_base_signal(timeframe="4h", is_sniper=True)) is True
+        assert bs.send_telegram_alert(
+            _base_signal(timeframe="4h", is_sniper=True, scan_tfs="4h")
+        ) is True
     text = post.call_args.kwargs["json"]["text"]
     assert "4h" in text
-    assert "Таймфрейм поиска" in text
+    assert "Таймфрейм сигнала" in text
+    assert "Режим поиска бота" in text
+    assert "·" in text and "4h" in text.split("·")[-1]
 
 
 def test_send_telegram_sms_sniper_ok(monkeypatch):
@@ -61,10 +65,19 @@ def test_send_telegram_sms_sniper_ok(monkeypatch):
     with patch("bingx_scanner.requests.post", return_value=resp) as post, patch(
         "bingx_scanner.rate_limit_sleep"
     ):
-        assert bs.send_telegram_alert(_base_signal(is_sniper=True)) is True
+        assert bs.send_telegram_alert(
+            _base_signal(
+                is_sniper=True,
+                price_now=100.2,
+                entry_deviation_pct=0.2,
+                max_entry_deviation_pct=1.0,
+            )
+        ) is True
     text = post.call_args.kwargs["json"]["text"]
     assert "СНАЙПЕРСКИЙ СИГНАЛ (SMS)" in text
     assert "Снайперский вход" in text
+    assert "Цена сейчас" in text
+    assert "откл." in text
 
 
 def test_send_telegram_sms_ordinary(monkeypatch):

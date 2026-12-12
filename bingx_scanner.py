@@ -456,7 +456,7 @@ def find_sms_signals(
     """
     SMS (Failed Swing) — сигнал в момент пивота h2/l2 (без ожидания BOS).
     Entry = close свечи пивота; объём проверяется на этой же свече.
-    only_last: паттерн только что подтверждён (confirm bar = last/penultimate).
+    only_last: паттерн только что подтверждён (confirm bar = последняя закрытая свеча).
     """
     required = {"timestamp", "open", "high", "low", "close", "volume"}
     if not required.issubset(df.columns):
@@ -477,9 +477,13 @@ def find_sms_signals(
             return float(work["volume"].iloc[j]) > float(sma) * vol_mult
 
         def _just_confirmed(pivot_idx: int) -> bool:
-            """Пивот подтверждён на last/penultimate свече (после right баров)."""
+            """Пивот подтверждён строго на последней закрытой свече (после right баров).
+
+            Важно: не брать penultimate — иначе при часовом скане 4h/1d
+            паттерн «свежий» ещё один бар и алертится каждый час.
+            """
             confirm_idx = pivot_idx + right
-            return confirm_idx >= n - 2
+            return confirm_idx == n - 1
 
         # Медвежий SMS: HH затем LH — сигнал на h2
         for i in range(2, len(pivot_highs)):
@@ -677,7 +681,7 @@ def find_breaker_signals(
       сигнал, если close строго ниже Low блока.
     Бычий: после восходящего BOS блок = последняя медвежья свеча до BOS;
       сигнал, если close строго выше High блока.
-    only_last: пробой на последней или предпоследней свече.
+    only_last: пробой на последней закрытой свече.
     """
     try:
         work = df.reset_index(drop=True)
@@ -733,7 +737,8 @@ def find_breaker_signals(
 
         def _check_idxs(bos_idx: int) -> list[int]:
             if only_last:
-                return [i for i in (n - 1, n - 2) if i >= 0 and i >= bos_idx]
+                # только последняя закрытая свеча (см. find_sms_signals._just_confirmed)
+                return [n - 1] if n - 1 >= bos_idx else []
             return list(range(bos_idx, n))
 
         def _block_size_ok(block_high: float, block_low: float) -> bool:
@@ -1101,9 +1106,6 @@ def seconds_until_next_selected_candles(
 def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
     """SMS + Breakout на выбранных ТФ; данные 1h/4h/1d качаются всегда."""
     settings = load_bot_settings()
-    signal_tfs = normalize_signal_tfs(settings.get("signal_tfs"))
-    pivot_left = normalize_pivot_left(settings.get("pivot_left", DEFAULT_PIVOT_LEFT))
-    pivot_right = normalize_pivot_right(settings.get("pivot_right", DEFAULT_PIVOT_RIGHT))
     if settings.get("paused"):
         print("[scan] пропуск: бот на паузе (Telegram /pause)")
         return
@@ -1111,18 +1113,40 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
     ex = exchange or _make_exchange()
     symbols = get_all_usdt_futures(ex)
     total = len(symbols)
+    boot_tfs = normalize_signal_tfs(settings.get("signal_tfs"))
+    boot_left = normalize_pivot_left(settings.get("pivot_left", DEFAULT_PIVOT_LEFT))
+    boot_right = normalize_pivot_right(settings.get("pivot_right", DEFAULT_PIVOT_RIGHT))
     print(
-        f"[scan] старт, пар: {total}, поиск на ТФ: {', '.join(signal_tfs)}, "
-        f"Pivot L={pivot_left} R={pivot_right}"
+        f"[scan] старт, пар: {total}, поиск на ТФ: {', '.join(boot_tfs)}, "
+        f"Pivot L={boot_left} R={boot_right}"
     )
 
     for i, symbol in enumerate(symbols, 1):
         try:
-            if load_bot_settings()["paused"]:
+            # Настройки читаем на КАЖДОЙ монете: пауза/режим с Telegram
+            # должны применяться сразу, а не после конца скана (~все пары).
+            live = load_bot_settings()
+            if live.get("paused"):
                 print("[scan] остановлен паузой mid-scan")
                 break
 
-            print(f"[{i}/{total}] {symbol}")
+            signal_tfs = normalize_signal_tfs(live.get("signal_tfs"))
+            pivot_left = normalize_pivot_left(
+                live.get("pivot_left", DEFAULT_PIVOT_LEFT)
+            )
+            pivot_right = normalize_pivot_right(
+                live.get("pivot_right", DEFAULT_PIVOT_RIGHT)
+            )
+            sniper_sms_only = bool(live.get("sniper_sms_only", True))
+            max_dev_pct = normalize_max_entry_deviation_pct(
+                live.get(
+                    "max_entry_deviation",
+                    DEFAULT_BOT_SETTINGS["max_entry_deviation"],
+                )
+            )
+            scan_tfs_label = ", ".join(signal_tfs)
+
+            print(f"[{i}/{total}] {symbol} | поиск={scan_tfs_label}")
 
             if (
                 symbol in last_signal_time
@@ -1163,18 +1187,16 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 rate_limit_sleep()
                 continue
 
+            # Пауза могла прийти во время download — не ищем сигналы
+            if load_bot_settings().get("paused"):
+                print("[scan] остановлен паузой после download")
+                break
+
             dfs = {"1h": df_1h, "4h": df_4h, "1d": df_1d}
             trend_1h = get_trend(df_1h, left=pivot_left, right=pivot_right)
             trend_4h = get_trend(df_4h, left=pivot_left, right=pivot_right)
             trend_1d = get_trend(df_1d, left=pivot_left, right=pivot_right)
 
-            sniper_sms_only = bool(settings.get("sniper_sms_only", True))
-            max_dev_pct = normalize_max_entry_deviation_pct(
-                settings.get(
-                    "max_entry_deviation",
-                    DEFAULT_BOT_SETTINGS["max_entry_deviation"],
-                )
-            )
             signals: list[dict] = []
             for tf in signal_tfs:
                 df_tf = dfs[tf]
@@ -1211,6 +1233,7 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                         item.get("signal_type") == "SMS" and item["is_sniper"]
                     ):
                         continue
+                    item["scan_tfs"] = scan_tfs_label
                     signals.append(item)
 
             if not signals:
@@ -1228,6 +1251,11 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
             )
 
             for sig in signals:
+                # Пауза прямо перед алертом — иначе mid-scan ещё шлёт
+                if load_bot_settings().get("paused"):
+                    print("[scan] пауза — алерт не отправляю, выхожу из скана")
+                    return
+
                 if (
                     symbol in last_signal_time
                     and (time.time() - last_signal_time[symbol]) < 24 * 3600
@@ -1246,6 +1274,7 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     continue
                 current_price = fetch_last_price(ex, symbol)
                 if current_price is None:
+                    print(f"[skip] нет тикера для проверки Entry: {symbol}")
                     continue
                 max_dev_frac = max_dev_pct / 100.0
                 deviation = abs(current_price - entry) / entry
@@ -1255,6 +1284,10 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     )
                     continue
 
+                sig["price_now"] = current_price
+                sig["entry_deviation_pct"] = deviation * 100.0
+                sig["max_entry_deviation_pct"] = max_dev_pct
+                sig["scan_tfs"] = scan_tfs_label
                 _print_signal(sig)
                 if send_telegram_alert(sig):
                     last_signal_time[symbol] = time.time()
@@ -1330,14 +1363,17 @@ def send_telegram_alert(signal: dict) -> bool:
         trend_1h_html = trend_fmt.get(trend_1h, html.escape(trend_1h))
         time_msk = _format_msk_time(signal.get("timestamp"))
 
+        sig_tf = str(signal.get("timeframe", "?"))
+        scan_tfs = str(signal.get("scan_tfs") or sig_tf)
+
         if signal_type == "SMS" and is_sniper:
-            header = "🎯 СНАЙПЕРСКИЙ СИГНАЛ (SMS)"
+            header = f"🎯 СНАЙПЕРСКИЙ СИГНАЛ (SMS) · <b>{html.escape(sig_tf)}</b>"
             description = "<i>🎯 Снайперский вход. Ложный слом по тренду.</i>"
         elif signal_type == "SMS":
-            header = "⚠️ ОБЫЧНЫЙ СИГНАЛ (SMS)"
+            header = f"⚠️ ОБЫЧНЫЙ СИГНАЛ (SMS) · <b>{html.escape(sig_tf)}</b>"
             description = "<i>⚠️ Ложный слом против тренда/флэта.</i>"
         elif signal_type == "Breakout":
-            header = "🚀 СИГНАЛ BREAKOUT (Пробой)"
+            header = f"🚀 СИГНАЛ BREAKOUT (Пробой) · <b>{html.escape(sig_tf)}</b>"
             if trend_1h == trend_1d == trend_4h:
                 comment = "🔥 Идеальный пробой по тренду (1Д, 4Ч, 1Ч совпадают)."
             elif trend_1d == trend_4h and trend_1h != trend_1d:
@@ -1348,7 +1384,10 @@ def send_telegram_alert(signal: dict) -> bool:
                 comment = "⚠️ Смешанный пробой. Будь осторожен."
             description = f"<i>{comment}</i>"
         else:
-            header = f"⚠️ СИГНАЛ ({html.escape(signal_type)})"
+            header = (
+                f"⚠️ СИГНАЛ ({html.escape(signal_type)}) · "
+                f"<b>{html.escape(sig_tf)}</b>"
+            )
             description = ""
 
         tv_url = _tradingview_bingx_url(symbol)
@@ -1358,7 +1397,8 @@ def send_telegram_alert(signal: dict) -> bool:
             description,
             "",
             f"Монета: <b>{html.escape(symbol)}</b>",
-            f"Таймфрейм поиска: <b>{html.escape(str(signal.get('timeframe', '1h')))}</b>",
+            f"Таймфрейм сигнала: <b>{html.escape(sig_tf)}</b>",
+            f"Режим поиска бота: <b>{html.escape(scan_tfs)}</b>",
             f"Pivot: L={html.escape(str(signal.get('pivot_left', DEFAULT_PIVOT_LEFT)))} "
             f"R={html.escape(str(signal.get('pivot_right', DEFAULT_PIVOT_RIGHT)))}",
             f"Тип сигнала: {html.escape(signal_type)}",
@@ -1366,10 +1406,24 @@ def send_telegram_alert(signal: dict) -> bool:
             f"Тренд 1Д: {trend_1d_html} | Тренд 4Ч: {trend_4h_html}",
             f"Тренд 1Ч: {trend_1h_html}",
             f"Вход (Entry): {float(signal['entry']):.4f}",
-            f"Стоп-Лосс (SL): {float(signal['stop']):.4f}",
-            f"Тейк-Профит (TP): {float(signal['tp']):.4f}",
-            f"Время: {html.escape(time_msk)}",
         ]
+        if signal.get("price_now") is not None:
+            price_now = float(signal["price_now"])
+            dev_pct = float(signal.get("entry_deviation_pct", 0.0))
+            lim_pct = float(
+                signal.get("max_entry_deviation_pct", DEFAULT_MAX_ENTRY_DEVIATION_PCT)
+            )
+            lines.append(
+                f"Цена сейчас: {price_now:.4f} "
+                f"(откл. {dev_pct:.2f}% ≤ {lim_pct:.1f}%)"
+            )
+        lines.extend(
+            [
+                f"Стоп-Лосс (SL): {float(signal['stop']):.4f}",
+                f"Тейк-Профит (TP): {float(signal['tp']):.4f}",
+                f"Время свечи сигнала: {html.escape(time_msk)}",
+            ]
+        )
         text = "\n".join(lines)
 
         url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
@@ -1617,8 +1671,10 @@ def _settings_status_text() -> str:
         f"Алерты: <b>{html.escape(alert_mode)}</b>\n"
         f"Pivot: Left=<b>{left}</b> Right=<b>{right}</b>\n"
         f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
-        f"Данные качаются: 1h, 4h, 1d\n"
-        f"До следующего скана (по выбранным ТФ): ~{sleep_s / 60:.0f} мин\n"
+        f"Данные качаются всегда: 1h, 4h, 1d\n"
+        f"Поиск сигналов / сон: только выбранные ТФ "
+        f"(1h≈каждый час, 4h≈раз в 4ч, 1d≈раз в сутки)\n"
+        f"До следующего скана: ~{sleep_s / 60:.0f} мин\n"
         f"Снайпер: 1h→4h+1d; 4h→1d; 1d→без фильтра"
     )
 

@@ -142,6 +142,42 @@ def _wide_range_df(n: int = 60) -> pd.DataFrame:
     )
 
 
+def test_find_sms_only_last_requires_confirm_on_last_bar():
+    """only_last=True: confirm на предпоследней свече — сигнала нет."""
+    n = 40
+    ts = pd.date_range("2024-01-01", periods=n, freq="h", tz="UTC")
+    high = [10.0] * n
+    low = [9.0] * n
+    close = [9.5] * n
+    vol = [100.0] * n
+    # HH then LH: pivots with left=right=2 → peaks at 10, 18, 26
+    for i, h in [(10, 12.0), (18, 14.0), (26, 13.0)]:
+        high[i] = h
+        for j in range(i - 2, i + 3):
+            if 0 <= j < n and j != i:
+                high[j] = min(high[j], h - 1.0)
+        close[i] = h - 0.2
+        vol[i] = 5000.0
+    df = pd.DataFrame(
+        {
+            "timestamp": ts,
+            "open": close,
+            "high": high,
+            "low": low,
+            "close": close,
+            "volume": vol,
+        }
+    )
+    # обрежем так, чтобы confirm пивота 26 (26+2=28) был penultimate, не last
+    cut = df.iloc[:30].reset_index(drop=True)  # last idx=29, confirm=28 → n-2
+    assert bs.find_sms_signals(cut, left=2, right=2, only_last=True) == []
+    # когда confirm == last
+    cut2 = df.iloc[:29].reset_index(drop=True)  # last idx=28 = confirm
+    # volume filter may still block; just ensure no crash and type list
+    out = bs.find_sms_signals(cut2, left=2, right=2, only_last=True)
+    assert isinstance(out, list)
+
+
 def test_find_sms_bearish_pattern_only_last_false():
     """HH затем LH с высоким объёмом → медвежий SMS при only_last=False."""
     n = 40

@@ -817,6 +817,53 @@ def test_scan_skips_when_entry_deviation_too_large(monkeypatch):
     assert "BTC/USDT:USDT" not in bs.last_signal_time
 
 
+def test_scan_stops_alert_when_paused_before_send(monkeypatch):
+    """Пауза mid-scan должна блокировать отправку алерта."""
+    monkeypatch.setattr(bs, "last_signal_time", {})
+    monkeypatch.setattr(bs, "paused_symbols", {})
+    state = {
+        "paused": False,
+        "signal_tfs": ["4h"],
+        "sniper_sms_only": False,
+        "max_entry_deviation": 5.0,
+        "pivot_left": 6,
+        "pivot_right": 1,
+    }
+    calls = {"n": 0}
+
+    def load():
+        calls["n"] += 1
+        # после начала обработки монеты включаем паузу
+        if calls["n"] >= 4:
+            state["paused"] = True
+        return dict(state)
+
+    monkeypatch.setattr(bs, "load_bot_settings", load)
+    df = make_ohlcv(n=60)
+    px = float(df["close"].iloc[-1])
+    sig = {
+        "symbol": "BTC/USDT:USDT",
+        "signal_type": "SMS",
+        "direction": "bullish",
+        "entry": px,
+        "stop": px * 0.99,
+        "tp": px * 1.01,
+        "timestamp": df["timestamp"].iloc[-1],
+        "volume": 1.0,
+    }
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=["BTC/USDT:USDT"]), patch(
+        "bingx_scanner.update_data", return_value=df
+    ), patch("bingx_scanner.find_sms_signals", return_value=[sig]), patch(
+        "bingx_scanner.find_breaker_signals", return_value=[]
+    ), patch("bingx_scanner.get_trend", return_value="bullish"), patch(
+        "bingx_scanner.fetch_last_price", return_value=px
+    ), patch(
+        "bingx_scanner.send_telegram_alert", return_value=True
+    ) as send, patch("bingx_scanner.rate_limit_sleep"):
+        bs.scan_all_markets(MagicMock())
+    send.assert_not_called()
+
+
 def test_scan_skips_when_ticker_fails(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(bs, "paused_symbols", {})
