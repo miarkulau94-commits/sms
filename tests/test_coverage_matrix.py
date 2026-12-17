@@ -40,6 +40,7 @@ PROJECT_SCANNER_API = [
     "find_sms_signals",
     "find_ote_signals",
     "find_breaker_signals",
+    "check_wick_volume",
     "_print_signal",
     "_pair_from_symbol",
     "_tradingview_bingx_url",

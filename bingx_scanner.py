@@ -80,6 +80,18 @@ TP_RR_MIN, TP_RR_MAX = 0.5, 10.0
 DEFAULT_STOP_BUFFER_PCT = 0.2  # % за пивотом/блоком
 STOP_BUFFER_PCT_MIN, STOP_BUFFER_PCT_MAX = 0.05, 2.0
 
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except (TypeError, ValueError):
+        return default
+
+
+# SMS: доля объёма 5m-свечей в тени пивота (wick volume %)
+DEFAULT_WICK_VOL_MIN = _env_float("WICK_VOL_MIN", 20.0)
+DEFAULT_WICK_VOL_STRONG = _env_float("WICK_VOL_STRONG", 40.0)
+
 # Тип алертов (независимо от /mode_* таймфреймов поиска)
 ALERT_FILTER_SNIPER = "sniper_sms"
 ALERT_FILTER_ORDINARY = "ordinary_sms"
@@ -110,6 +122,8 @@ DEFAULT_BOT_SETTINGS: dict = {
     "max_entry_deviation": DEFAULT_MAX_ENTRY_DEVIATION_PCT,
     "tp_rr": DEFAULT_TP_RR,
     "stop_buffer_pct": DEFAULT_STOP_BUFFER_PCT,
+    "wick_vol_min": DEFAULT_WICK_VOL_MIN,
+    "wick_vol_strong": DEFAULT_WICK_VOL_STRONG,
 }
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
@@ -119,6 +133,8 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 last_signal_time: dict[str, float] = {}
 # Монеты на паузе BingX — не дергаем API, иначе лимит 109429
 paused_symbols: dict[str, float] = {}
+# Кэш wick volume %: f"{symbol}_{pivot_ts_ms}" → pct | None
+wick_cache: dict[str, float | None] = {}
 
 # Telegram-управление: пробуждение главного цикла + pending-подтверждения
 _wake_event = threading.Event()
@@ -546,6 +562,7 @@ def find_sms_signals(
                     "stop_buffer_pct": normalize_stop_buffer_pct(stop_buffer_pct),
                     "volume": float(work["volume"].iloc[j]),
                     "timestamp": work["timestamp"].iloc[j],
+                    "pivot_idx": int(j),
                 }
             )
 
@@ -580,6 +597,7 @@ def find_sms_signals(
                     "stop_buffer_pct": normalize_stop_buffer_pct(stop_buffer_pct),
                     "volume": float(work["volume"].iloc[j]),
                     "timestamp": work["timestamp"].iloc[j],
+                    "pivot_idx": int(j),
                 }
             )
 
@@ -993,6 +1011,24 @@ def normalize_stop_buffer_pct(value) -> float:
     return max(STOP_BUFFER_PCT_MIN, min(STOP_BUFFER_PCT_MAX, pct))
 
 
+def normalize_wick_vol_min(value) -> float:
+    """Порог отсечки wick volume %, 0…100 (дефолт WICK_VOL_MIN)."""
+    try:
+        pct = float(value)
+    except (TypeError, ValueError):
+        pct = DEFAULT_WICK_VOL_MIN
+    return max(0.0, min(100.0, pct))
+
+
+def normalize_wick_vol_strong(value) -> float:
+    """Порог «сильной» тени wick volume %, 0…100 (дефолт WICK_VOL_STRONG)."""
+    try:
+        pct = float(value)
+    except (TypeError, ValueError):
+        pct = DEFAULT_WICK_VOL_STRONG
+    return max(0.0, min(100.0, pct))
+
+
 def levels_from_structure(
     direction: str,
     entry: float,
@@ -1032,6 +1068,124 @@ def entry_deviation_exceeded(entry: float, price: float, max_pct: float) -> bool
     if e <= 0 or p <= 0 or lim < 0:
         return True
     return abs(p - e) / e > lim
+
+
+def _timestamp_to_ms(ts) -> int | None:
+    """Timestamp свечи → unix ms для fetch_ohlcv(since=...)."""
+    if ts is None or (isinstance(ts, float) and pd.isna(ts)):
+        return None
+    try:
+        if isinstance(ts, pd.Timestamp):
+            return int(ts.timestamp() * 1000)
+        if isinstance(ts, datetime):
+            dt = ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
+            return int(dt.timestamp() * 1000)
+        if isinstance(ts, (int, float)):
+            val = float(ts)
+            if val > 1e12:
+                return int(val)
+            if val > 1e9:
+                return int(val * 1000)
+            return int(val * 1000)
+        parsed = pd.to_datetime(ts, utc=True)
+        return int(parsed.timestamp() * 1000)
+    except Exception:
+        return None
+
+
+def _find_pivot_idx_by_timestamp(df: pd.DataFrame, ts) -> int | None:
+    """Индекс строки df по timestamp сигнала (если pivot_idx не передан)."""
+    if df is None or getattr(df, "empty", True) or ts is None:
+        return None
+    try:
+        work = df.reset_index(drop=True)
+        target_ms = _timestamp_to_ms(ts)
+        if target_ms is None:
+            return None
+        for i, raw in enumerate(work["timestamp"]):
+            ms = _timestamp_to_ms(raw)
+            if ms is not None and ms == target_ms:
+                return i
+    except Exception:
+        return None
+    return None
+
+
+def check_wick_volume(
+    exchange,
+    symbol: str,
+    df_signal: pd.DataFrame,
+    pivot_idx: int,
+    direction: str,
+) -> float | None:
+    """
+    Доля объёма 5m-свечей, пересекающих тень свечи пивота SMS.
+
+    zone (bearish/шорт): [max(open,close), high]
+    zone (bullish/лонг): [low, min(open,close)]
+    wick_vol_pct = sum(vol_5m in zone) / vol_pivot * 100
+    """
+    try:
+        work = df_signal.reset_index(drop=True)
+        idx = int(pivot_idx)
+        if idx < 0 or idx >= len(work):
+            return None
+
+        row = work.iloc[idx]
+        ts_ms = _timestamp_to_ms(row["timestamp"])
+        if ts_ms is None:
+            return None
+
+        cache_key = f"{symbol}_{ts_ms}"
+        if cache_key in wick_cache:
+            return wick_cache[cache_key]
+
+        try:
+            ohlcv = exchange.fetch_ohlcv(symbol, "5m", since=ts_ms, limit=12)
+        except (ccxt.RateLimitExceeded, ccxt.DDoSProtection) as exc:
+            print(f"[rate limit] wick_vol {symbol}: {exc}; пауза 5 сек...")
+            time.sleep(5)
+            raise
+        rate_limit_sleep()
+
+        if not isinstance(ohlcv, (list, tuple)):
+            wick_cache[cache_key] = None
+            return None
+
+        open_ = float(row["open"])
+        high = float(row["high"])
+        low = float(row["low"])
+        close = float(row["close"])
+        vol_total = float(row["volume"])
+        if vol_total <= 0:
+            wick_cache[cache_key] = None
+            return None
+
+        direction_l = str(direction).lower()
+        if direction_l in {"bearish", "short"}:
+            zone_bottom = max(open_, close)
+            zone_top = high
+        else:
+            zone_bottom = low
+            zone_top = min(open_, close)
+
+        vol_wick = 0.0
+        for candle in ohlcv:
+            if not isinstance(candle, (list, tuple)) or len(candle) < 6:
+                continue
+            high_5m = float(candle[2])
+            low_5m = float(candle[3])
+            if low_5m <= zone_top and high_5m >= zone_bottom:
+                vol_wick += float(candle[5])
+
+        pct = vol_wick / vol_total * 100.0
+        wick_cache[cache_key] = pct
+        return pct
+    except (ccxt.RateLimitExceeded, ccxt.DDoSProtection):
+        raise
+    except Exception as exc:
+        print(f"[warn] wick_vol error: {symbol}: {exc}")
+        return None
 
 
 def fetch_last_price(exchange, symbol: str) -> float | None:
@@ -1181,6 +1335,12 @@ def _default_settings() -> dict:
         "stop_buffer_pct": float(
             normalize_stop_buffer_pct(DEFAULT_BOT_SETTINGS["stop_buffer_pct"])
         ),
+        "wick_vol_min": float(
+            normalize_wick_vol_min(DEFAULT_BOT_SETTINGS["wick_vol_min"])
+        ),
+        "wick_vol_strong": float(
+            normalize_wick_vol_strong(DEFAULT_BOT_SETTINGS["wick_vol_strong"])
+        ),
     }
 
 
@@ -1234,6 +1394,18 @@ def load_bot_settings() -> dict:
                                 DEFAULT_BOT_SETTINGS["stop_buffer_pct"],
                             )
                         ),
+                        "wick_vol_min": normalize_wick_vol_min(
+                            raw.get(
+                                "wick_vol_min",
+                                DEFAULT_BOT_SETTINGS["wick_vol_min"],
+                            )
+                        ),
+                        "wick_vol_strong": normalize_wick_vol_strong(
+                            raw.get(
+                                "wick_vol_strong",
+                                DEFAULT_BOT_SETTINGS["wick_vol_strong"],
+                            )
+                        ),
                     }
         except Exception as exc:
             print(f"[warn] load_bot_settings: {exc}")
@@ -1283,6 +1455,18 @@ def save_bot_settings(settings: dict) -> dict:
             settings.get(
                 "stop_buffer_pct",
                 DEFAULT_BOT_SETTINGS["stop_buffer_pct"],
+            )
+        ),
+        "wick_vol_min": normalize_wick_vol_min(
+            settings.get(
+                "wick_vol_min",
+                DEFAULT_BOT_SETTINGS["wick_vol_min"],
+            )
+        ),
+        "wick_vol_strong": normalize_wick_vol_strong(
+            settings.get(
+                "wick_vol_strong",
+                DEFAULT_BOT_SETTINGS["wick_vol_strong"],
             )
         ),
     }
@@ -1464,6 +1648,12 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
             stop_buffer_pct = normalize_stop_buffer_pct(
                 live.get("stop_buffer_pct", DEFAULT_STOP_BUFFER_PCT)
             )
+            wick_vol_min = normalize_wick_vol_min(
+                live.get("wick_vol_min", DEFAULT_WICK_VOL_MIN)
+            )
+            wick_vol_strong = normalize_wick_vol_strong(
+                live.get("wick_vol_strong", DEFAULT_WICK_VOL_STRONG)
+            )
             scan_tfs_label = ", ".join(signal_tfs)
             need_tfs = data_tfs_needed(signal_tfs)
             cadence_tf = scan_cadence_tf(signal_tfs)
@@ -1560,6 +1750,41 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                         item["signal_type"] = "SMS"
                     if not signal_passes_alert_filter(item, alert_filter):
                         continue
+                    # Wick Volume % — только для SMS (не Breakout / OTE)
+                    if str(item.get("signal_type", "")) == "SMS":
+                        pidx = item.get("pivot_idx")
+                        if pidx is None:
+                            pidx = _find_pivot_idx_by_timestamp(
+                                df_tf, item.get("timestamp")
+                            )
+                        wick_pct: float | None = None
+                        if pidx is not None:
+                            wick_pct = check_wick_volume(
+                                ex,
+                                symbol,
+                                df_tf,
+                                int(pidx),
+                                str(item.get("direction", "")),
+                            )
+                        item["wick_vol_pct"] = wick_pct
+                        if wick_pct is None:
+                            item["wick_vol_tag"] = "n/a"
+                            item["wick_vol_note"] = None
+                        elif wick_pct < wick_vol_min:
+                            print(
+                                f"[skip] SMS weak wick: {symbol} ({wick_pct:.1f}%)"
+                            )
+                            continue
+                        elif wick_pct >= wick_vol_strong:
+                            item["wick_vol_tag"] = "strong"
+                            item["wick_vol_note"] = (
+                                f"✅ Сильный объем в тени ({wick_pct:.0f}%)"
+                            )
+                        else:
+                            item["wick_vol_tag"] = "weak"
+                            item["wick_vol_note"] = (
+                                f"⚠️ Слабый объем в тени ({wick_pct:.0f}%)"
+                            )
                     item["scan_tfs"] = scan_tfs_label
                     item["alert_filter"] = alert_filter
                     signals.append(item)
@@ -1785,6 +2010,18 @@ def send_telegram_alert(signal: dict) -> bool:
             )
         else:
             lines.append("Funding сейчас: n/a")
+        if signal_type == "SMS":
+            wick_pct = signal.get("wick_vol_pct")
+            if wick_pct is None:
+                lines.append("Объем в тени: n/a")
+            else:
+                tag = str(signal.get("wick_vol_tag") or "n/a")
+                lines.append(
+                    f"Объем в тени: {float(wick_pct):.1f}% ({html.escape(tag)})"
+                )
+            note = signal.get("wick_vol_note")
+            if note:
+                lines.append(html.escape(str(note)))
         lines.extend(
             [
                 f"Стоп-Лосс (SL): {_fmt_price(signal['stop'])}",
