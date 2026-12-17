@@ -110,6 +110,10 @@ nano .env
 ```env
 TELEGRAM_TOKEN=123456:ABC-твой_токен
 TELEGRAM_CHAT_ID=твой_chat_id
+MAX_ENTRY_DEVIATION=0.01
+# SMS Wick Volume % (опционально; дефолт 20/40)
+WICK_VOL_MIN=20
+WICK_VOL_STRONG=40
 ```
 
 В nano:
@@ -323,7 +327,8 @@ systemctl status sms-bot --no-pager
 5. `/pivots` — дефолт 10/1; `/deviation` — дефолт 1%.  
 6. `/pause` / `/resume` — без `systemctl` (пауза mid-scan).  
 
-В алерте: **Таймфрейм сигнала**, **Режим поиска бота**, **Цена сейчас**, **Funding сейчас**, SL/TP.  
+В алерте: **Таймфрейм сигнала**, **Режим поиска бота**, **Цена сейчас**, **Funding сейчас**, SL/TP;  
+для SMS ещё **Объем в тени** (wick %; `<20` skip, пороги `WICK_VOL_MIN`/`WICK_VOL_STRONG`).  
 Если меню старое: `systemctl restart sms-bot`, закрой/открой чат.
 
 ---

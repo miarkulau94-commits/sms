@@ -41,12 +41,16 @@ PROJECT_SCANNER_API = [
     "find_ote_signals",
     "find_breaker_signals",
     "check_wick_volume",
+    "_timestamp_to_ms",
+    "_find_pivot_idx_by_timestamp",
     "_print_signal",
     "_pair_from_symbol",
     "_tradingview_bingx_url",
     "scan_all_markets",
     "_format_msk_time",
     "send_telegram_alert",
+    "_fmt_price",
+    "_fmt_funding_pct",
     # сон / настройки / снайпер
     "seconds_until_next_hourly_candle",
     "seconds_until_next_tf_candle",
@@ -57,16 +61,22 @@ PROJECT_SCANNER_API = [
     "normalize_pivot_right",
     "normalize_max_entry_deviation_pct",
     "normalize_alert_filter",
+    "alert_filter_label",
     "signal_passes_alert_filter",
     "scan_cadence_tf",
     "data_tfs_needed",
     "normalize_tp_rr",
     "normalize_stop_buffer_pct",
+    "normalize_wick_vol_min",
+    "normalize_wick_vol_strong",
+    "_env_float",
     "levels_from_structure",
     "entry_deviation_exceeded",
     "fetch_last_price",
     "fetch_funding_rate_pct",
     "_default_settings",
+    "_default_max_entry_deviation_pct",
+    "_env_max_entry_deviation_frac",
     "load_bot_settings",
     "save_bot_settings",
     "is_sniper_signal",
@@ -83,6 +93,7 @@ PROJECT_SCANNER_API = [
     "_remove_reply_keyboard",
     "_confirm_keyboard",
     "_mode_pick_keyboard",
+    "_alerts_pick_keyboard",
     "_pivot_left_keyboard",
     "_pivot_right_keyboard",
     "_settings_status_text",
@@ -146,6 +157,18 @@ def test_pivot_keyboards_and_helpers():
     assert any("pr:1" in str(b) for row in right_kb["inline_keyboard"] for b in row)
     assert bs._remove_reply_keyboard()["remove_keyboard"] is True
     assert "yes:tok" in str(bs._confirm_keyboard("tok"))
+
+
+def test_alerts_keyboard_and_wick_helpers_smoke():
+    kb = bs._alerts_pick_keyboard()
+    flat = str(kb["inline_keyboard"])
+    assert f"af:{bs.ALERT_FILTER_SNIPER}" in flat
+    assert bs.alert_filter_label(bs.ALERT_FILTER_SNIPER)
+    assert bs.normalize_wick_vol_min(20) == pytest.approx(20.0)
+    assert bs.normalize_wick_vol_strong(40) == pytest.approx(40.0)
+    assert bs._default_settings()["wick_vol_min"] == pytest.approx(bs.DEFAULT_WICK_VOL_MIN)
+    assert bs._env_float("__no_such_env__", 7.5) == pytest.approx(7.5)
+    assert bs._timestamp_to_ms(1_700_000_000_000) == 1_700_000_000_000
 
 
 def test_start_pivots_setup_sends_keyboard(monkeypatch):

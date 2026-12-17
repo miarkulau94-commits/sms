@@ -32,6 +32,34 @@ def _pivot_df(
     )
 
 
+def test_normalize_wick_vol_thresholds():
+    assert bs.normalize_wick_vol_min(20) == pytest.approx(20.0)
+    assert bs.normalize_wick_vol_min(-5) == pytest.approx(0.0)
+    assert bs.normalize_wick_vol_min(150) == pytest.approx(100.0)
+    assert bs.normalize_wick_vol_min("bad") == pytest.approx(bs.DEFAULT_WICK_VOL_MIN)
+    assert bs.normalize_wick_vol_strong(40) == pytest.approx(40.0)
+    assert bs.normalize_wick_vol_strong(999) == pytest.approx(100.0)
+    assert bs._env_float("___missing_wick_env___", 20.0) == pytest.approx(20.0)
+
+
+def test_timestamp_and_pivot_idx_helpers():
+    ts_ms = 1_700_000_000_000
+    assert bs._timestamp_to_ms(ts_ms) == ts_ms
+    assert bs._timestamp_to_ms(1_700_000_000) == ts_ms
+    assert bs._timestamp_to_ms(None) is None
+    df = _pivot_df(ts_ms=ts_ms)
+    assert bs._find_pivot_idx_by_timestamp(df, ts_ms) == 0
+    assert bs._find_pivot_idx_by_timestamp(df, 123) is None
+    assert bs._find_pivot_idx_by_timestamp(df, None) is None
+
+
+def test_default_settings_include_wick_thresholds():
+    s = bs._default_settings()
+    assert s["wick_vol_min"] == pytest.approx(bs.DEFAULT_WICK_VOL_MIN)
+    assert s["wick_vol_strong"] == pytest.approx(bs.DEFAULT_WICK_VOL_STRONG)
+    assert bs.DEFAULT_BOT_SETTINGS["wick_vol_min"] == pytest.approx(bs.DEFAULT_WICK_VOL_MIN)
+
+
 def test_check_wick_volume_bullish_zone_and_cache(monkeypatch):
     monkeypatch.setattr(bs, "wick_cache", {})
     df = _pivot_df(open_=100.0, high=110.0, low=90.0, close=105.0, volume=100.0)

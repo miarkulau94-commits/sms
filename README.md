@@ -184,6 +184,7 @@ pytest -q
 | Глобальный smoke + strict `only_last` | `test_project_global.py` |
 | `send_history` / `test_history` | `test_history_scripts.py` |
 | бэктест SMS+Breakout | `test_backtest.py` |
+| Wick Volume % (SMS filter + scan branches) | `test_wick_volume.py` |
 
 ## Индикатор TradingView
 
@@ -241,5 +242,6 @@ requirements.txt
 - CSV удаляются только при реальном pause (`109415`)  
 - кэш pause-монет 24ч  
 - пауза из Telegram не убивает процесс; mid-scan тоже останавливает алерты  
+- SMS Wick Volume %: `< WICK_VOL_MIN` skip; ошибка 5m → `n/a` (алерт не теряется); Breakout/OTE без фильтра  
 - отчёты бэктеста (`тест стратегии/backtest_results*`) локальные — в git не кладём без команды  
 
