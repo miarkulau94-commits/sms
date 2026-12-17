@@ -17,6 +17,8 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
+import pause_cache as _pause_cache
+
 MSK = ZoneInfo("Europe/Moscow")
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -24,6 +26,7 @@ load_dotenv(BASE_DIR / ".env")
 
 DATA_DIR = BASE_DIR / "data"
 SETTINGS_PATH = DATA_DIR / "bot_settings.json"
+# pause_cache читает DATA_DIR / pause_cache.json (рядом с bot_settings)
 TIMEFRAMES = ("1h", "4h", "1d")
 TIMEFRAME_MS = {
     "1h": 60 * 60 * 1000,
@@ -167,8 +170,6 @@ TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 
 # Время последнего сигнала по монете (unix ts) — не чаще 1 раза за 24ч
 last_signal_time: dict[str, float] = {}
-# Монеты на паузе BingX — не дергаем API, иначе лимит 109429
-paused_symbols: dict[str, float] = {}
 # Кэш wick volume %: f"{symbol}_{pivot_ts_ms}" → pct | None
 wick_cache: dict[str, float | None] = {}
 
@@ -339,6 +340,16 @@ def get_all_usdt_futures(exchange: ccxt.bingx | None = None) -> list[str]:
         return []
 
 
+def _log_skip_pause_cache(symbol: str) -> None:
+    until = _pause_cache.get_pause_until(symbol)
+    if until is None:
+        print(f"[skip] pause cache (до ?)")
+        return
+    print(
+        f"[skip] pause cache (до {_pause_cache.format_pause_until_utc(until)})"
+    )
+
+
 def download_initial_data(
     symbol: str,
     timeframe: str = "1h",
@@ -348,6 +359,9 @@ def download_initial_data(
     """Скачивает свечи и сохраняет в data/*_{timeframe}.csv."""
     if timeframe not in TIMEFRAME_MS:
         raise ValueError(f"Неизвестный таймфрейм: {timeframe}")
+    if _pause_cache.is_paused(symbol):
+        _log_skip_pause_cache(symbol)
+        return None
 
     ex = exchange or _make_exchange()
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -398,6 +412,9 @@ def update_data(
     """Обновляет CSV указанного таймфрейма; если нет файла — bootstrap."""
     if timeframe not in TIMEFRAME_MS:
         raise ValueError(f"Неизвестный таймфрейм: {timeframe}")
+    if _pause_cache.is_paused(symbol):
+        _log_skip_pause_cache(symbol)
+        return None
 
     ex = exchange or _make_exchange()
     path = _csv_path(symbol, timeframe)
@@ -496,7 +513,10 @@ def update_data(
 
 
 def _delete_symbol_csvs(symbol: str) -> None:
-    """Удаляет CSV всех ТФ по монете (только при подтверждённом pause)."""
+    """
+    Удаляет CSV всех ТФ по монете.
+    Не вызывать из 109415 / pause_cache — ручная очистка / data_io / тесты.
+    """
     for tf in TIMEFRAMES:
         path = _csv_path(symbol, tf)
         if path.exists():
@@ -1929,6 +1949,9 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
         print("[scan] пропуск: бот на паузе (Telegram /pause)")
         return
 
+    # Убрать протухшие pause_until (не в load_pause_cache)
+    _pause_cache.prune_expired()
+
     ex = exchange or _make_exchange()
     symbols = get_all_usdt_futures(ex)
     total = len(symbols)
@@ -2011,11 +2034,9 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 rate_limit_sleep()
                 continue
 
-            if (
-                symbol in paused_symbols
-                and (time.time() - paused_symbols[symbol]) < 24 * 3600
-            ):
-                print(f"[skip] рынок на паузе (кэш 24ч): {symbol}")
+            # 109415 pause-кэш — до цикла TF / сети
+            if _pause_cache.is_paused(symbol):
+                _log_skip_pause_cache(symbol)
                 continue
 
             dfs: dict[str, pd.DataFrame | None] = {"1h": None, "4h": None, "1d": None}
@@ -2023,14 +2044,14 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 for tf in need_tfs:
                     dfs[tf] = update_data(symbol, timeframe=tf, exchange=ex)
             except MarketPausedError as exc:
-                print(f"[pause] {symbol}: рынок на паузе — чистим CSV ({exc})")
-                paused_symbols[symbol] = time.time()
-                _delete_symbol_csvs(symbol)
+                until = _pause_cache.parse_pause_until(exc)
+                # set_paused сам логирует; CSV не чистим
+                _pause_cache.set_paused(symbol, pause_until_ms=until)
                 rate_limit_sleep()
                 continue
 
             if any(dfs[tf] is None or dfs[tf].empty for tf in need_tfs):
-                # Временный сбой/пустые данные — CSV НЕ трогаем (иначе цикл скачал→удалил)
+                # Временный сбой/пустые данные / pause-guard → None — CSV НЕ трогаем
                 print(f"[skip] неполные данные (CSV сохранены): {symbol}")
                 rate_limit_sleep()
                 continue
@@ -2758,6 +2779,10 @@ def _settings_status_text() -> str:
     barriers_label = "вкл" if use_barriers else "выкл"
     day_open_label = "ON" if use_day_open else "OFF"
     sleep_s = seconds_until_next_selected_candles(signal_tfs)
+    try:
+        pause_line = _pause_cache.status_pause_cache_line()
+    except Exception:
+        pause_line = "Pause cache: 0"
     return (
         f"<b>Статус бота</b>\n"
         f"Состояние: {state}\n"
@@ -2773,6 +2798,7 @@ def _settings_status_text() -> str:
         f"min RR факт <b>{min_rr:g}</b>, "
         f"буфер TP <b>{tp_buf:g}%</b>\n"
         f"Day Open barrier: <b>{day_open_label}</b>\n"
+        f"{html.escape(pause_line)}\n"
         f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
         f"Wick Volume: min=<b>{wick_min:g}%</b> / "
         f"strong=<b>{wick_strong:g}%</b>\n"

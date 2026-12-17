@@ -566,6 +566,7 @@ def test_status_and_help_text(monkeypatch):
     assert "Wick Volume:" in st
     assert "TP-барьеры" in st
     assert "Day Open barrier:" in st
+    assert "Pause cache:" in st
 
     assert "Риск/прибыль" in st or "RR" in st
 
@@ -1102,7 +1103,6 @@ def test_scan_skips_when_paused(monkeypatch):
 
 def test_scan_skips_when_entry_deviation_too_large(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1143,7 +1143,6 @@ def test_scan_skips_when_entry_deviation_too_large(monkeypatch):
 def test_scan_stops_alert_when_paused_before_send(monkeypatch):
     """Пауза mid-scan должна блокировать отправку алерта."""
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     state = {
         "paused": False,
         "signal_tfs": ["4h"],
@@ -1189,7 +1188,6 @@ def test_scan_stops_alert_when_paused_before_send(monkeypatch):
 
 def test_scan_skips_when_ticker_fails(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1227,7 +1225,6 @@ def test_scan_skips_when_ticker_fails(monkeypatch):
 
 def test_scan_sends_when_price_near_entry(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1266,7 +1263,6 @@ def test_scan_sends_when_price_near_entry(monkeypatch):
 
 def test_scan_ordinary_filter_skips_sniper(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1305,7 +1301,6 @@ def test_scan_ordinary_filter_skips_sniper(monkeypatch):
 
 def test_scan_sniper_sms_only_skips_ordinary(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1346,7 +1341,6 @@ def test_scan_sniper_sms_only_skips_ordinary(monkeypatch):
 
 def test_scan_searches_selected_4h_only(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1395,7 +1389,6 @@ def test_scan_searches_selected_4h_only(monkeypatch):
 
 def test_scan_uses_custom_pivots(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1425,7 +1418,6 @@ def test_scan_uses_custom_pivots(monkeypatch):
 
 def test_scan_1h_sniper_false_when_4h_mismatch(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1462,7 +1454,6 @@ def test_scan_1h_sniper_false_when_4h_mismatch(monkeypatch):
 
 def test_scan_multi_tf_prefers_sniper(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1525,7 +1516,6 @@ def test_scan_multi_tf_prefers_sniper(monkeypatch):
 
 def test_scan_stops_mid_loop_on_pause(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     state = {"paused": False, "signal_tfs": ["1h"]}
     checks = {"n": 0}
 

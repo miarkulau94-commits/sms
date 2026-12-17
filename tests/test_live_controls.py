@@ -57,7 +57,6 @@ def test_sleep_follows_scan_cadence_not_extra_htf():
 
 def test_scan_1d_mode_downloads_only_1d(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -86,7 +85,6 @@ def test_scan_1d_mode_downloads_only_1d(monkeypatch):
 
 def test_scan_4h_mode_downloads_4h_and_1d(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -208,7 +206,6 @@ def test_alert_text_shows_signal_tf_scan_mode_and_deviation(monkeypatch):
 def test_scan_mode_change_mid_scan_switches_tfs(monkeypatch):
     """После смены режима 1h+4h → только 4h следующая монета ищет один ТФ."""
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     state = {
         "paused": False,
         "signal_tfs": ["1h", "4h"],
@@ -253,7 +250,6 @@ def test_scan_mode_change_mid_scan_switches_tfs(monkeypatch):
 
 def test_scan_attaches_funding_to_alert(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -288,7 +284,6 @@ def test_scan_attaches_funding_to_alert(monkeypatch):
 
 def test_scan_attaches_deviation_fields_to_alert(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -325,7 +320,6 @@ def test_scan_attaches_deviation_fields_to_alert(monkeypatch):
 
 def test_scan_blocks_alert_when_paused_right_before_send(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     state = {
         "paused": False,
         "signal_tfs": ["4h"],
@@ -361,7 +355,6 @@ def test_scan_blocks_alert_when_paused_right_before_send(monkeypatch):
 
 def test_scan_skips_signal_when_price_far_from_entry(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",

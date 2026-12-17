@@ -186,7 +186,6 @@ def test_scan_skips_when_rr_fact_below_min_after_barrier(monkeypatch, capsys):
         "tp_barrier_buffer": 0.1,
     }
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(bs, "wick_cache", {})
     monkeypatch.setattr(bs, "load_bot_settings", lambda: dict(settings))
 
@@ -246,7 +245,6 @@ def test_scan_applies_tp_barrier_and_keeps_signal(monkeypatch):
         "tp_barrier_buffer": 0.1,
     }
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(bs, "wick_cache", {})
     monkeypatch.setattr(bs, "load_bot_settings", lambda: dict(settings))
     sent: list[dict] = []

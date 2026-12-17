@@ -198,6 +198,7 @@ pytest -q
 | бэктест SMS+Breakout | `test_backtest.py` |
 | Wick Volume % (SMS filter + scan branches) | `test_wick_volume.py` |
 | Дневные барьеры TP (`find_tp_barrier`, skip RR) | `test_tp_barriers.py` |
+| Pause cache 109415 | `test_pause_cache.py`, `test_scan.py` |
 
 ## Индикатор TradingView
 
@@ -219,6 +220,7 @@ pytest -q
 
 ```
 bingx_scanner.py                 # сканер, сигналы, Telegram-меню, сон, настройки
+pause_cache.py                   # 109415 → data/pause_cache.json
 тест стратегии/                  # бэктест SMS+Breakout (--tf 1h|4h|1d)
 все мысли/                       # память проекта для AI и документации
 indicators/SMS_Breakout_BingX.pine
@@ -237,7 +239,7 @@ requirements.txt
 
 | Путь / секрет | Почему |
 |---------------|--------|
-| `data/` | CSV свечей + `bot_settings.json` |
+| `data/` | CSV свечей + `bot_settings.json` + `pause_cache.json` |
 | `.env` | токены Telegram / секреты |
 | `все мысли/ГРАБЛИ.md` | локальный журнал ошибок AI (в `.gitignore`) |
 | `тест стратегии/backtest_results*` | локальные отчёты бэктеста |
@@ -245,6 +247,19 @@ requirements.txt
 | пароли VPS | никогда в git и в чат |
 
 Индикатор, код бота и остальная память в `все мысли/` (кроме `ГРАБЛИ.md`) — в git.
+
+## Pause cache (109415)
+
+Рынки вне сессии (NCCO/NCFX/NCSK и др.) отдают BingX `109415` с телом  
+`Next trading session: … to YYYY-MM-DD HH:MM:SS UTC (<ms_end>)`.
+
+- Парсим **pause_until** (ms) → пишем в `data/pause_cache.json` (`symbol → pause_until_ms`).  
+- **CSV при 109415 не чистятся** (нет `[clean]`).  
+- Guard перед `download_initial_data` / `update_data`: `[skip] pause cache (до HH:MM UTC)` — без сети.  
+- Инвалидация: `now >= pause_until - PAUSE_SAFETY_MARGIN_MIN` (дефолт **5** минут) → снова fetch; при новом 109415 кэш обновляется.  
+- Если в теле нет расписания → **fallback 30 мин**, лог `[pause] … parse failed, fallback 30m`.  
+- `/status`: `Pause cache: N монет, ближайшее открытие через Xч Yм` (или `Pause cache: 0`).  
+- Env: `PAUSE_SAFETY_MARGIN_MIN=5` (минуты до `pause_until`). Файл кэша **не в git**.
 
 ## Антиспам и устойчивость
 
@@ -255,8 +270,7 @@ requirements.txt
 - `100410` / Too many requests: sleep 2с + **1** повтор; второй fail → `None` + warn  
 - `109429` — длинный retry; `RateLimitExceeded` — пауза 5с  
 - CSV 4h/1d: если файл свежий (<4ч / <24ч) — без fetch (кэш)  
-- CSV удаляются только при реальном pause (`109415`)  
-- кэш pause-монет 24ч  
+- `109415` → pause-кэш по `pause_until` (см. выше); CSV **не** чистим  
 - пауза из Telegram не убивает процесс; mid-scan тоже останавливает алерты  
 - SMS Wick Volume %: `< WICK_VOL_MIN` skip; ошибка 5m → `n/a` (алерт не теряется); Breakout/OTE без фильтра
 - Дневные барьеры TP: `USE_TP_BARRIERS` / `MIN_RR_FACT` / `TP_BARRIER_BUFFER`; Day Open опционально (`USE_DAY_OPEN_BARRIER=false`); команды `/tp_barriers`, `/day_open_barrier`, `/min_rr`, `/tp_buf`  

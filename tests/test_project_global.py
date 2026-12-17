@@ -379,7 +379,6 @@ def test_update_data_no_new_rows_returns_existing(tmp_path, monkeypatch):
 
 def test_scan_sends_breakout(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -418,7 +417,6 @@ def test_scan_sends_breakout(monkeypatch):
 
 def test_scan_handles_rate_limit_and_continues(monkeypatch):
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     calls = {"n": 0}
 
     def upd(*_a, **_k):

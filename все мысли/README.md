@@ -24,7 +24,8 @@
 
 | Коммит | Суть |
 |--------|------|
-| (след.) | Day Open barrier выкл по умолчанию + `/day_open_barrier` |
+| (след.) | pause-кэш 109415 → `pause_cache.json`, CSV не чистим |
+| (пред.) | Day Open barrier выкл по умолчанию + `/day_open_barrier` |
 | (пред.) | Дневные барьеры TP: `/min_rr` `/tp_buf` `/tp_barriers`, `find_tp_barrier` |
 | (пред.) | RPS=5, retry 100410 (1×/2с), кэш CSV 4h/1d |
 | `ce8d4bf` | Telegram `/wick_vol` / `/wick` + строка в `/status` |

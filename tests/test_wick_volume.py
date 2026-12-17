@@ -264,7 +264,6 @@ def test_scan_all_markets_wick_volume_branches(monkeypatch, capsys):
 
     for wick_pct, expect_send, expect_tag, expect_note, expect_line in cases:
         monkeypatch.setattr(bs, "last_signal_time", {})
-        monkeypatch.setattr(bs, "paused_symbols", {})
         monkeypatch.setattr(bs, "wick_cache", {})
         monkeypatch.setattr(bs, "load_bot_settings", lambda: dict(base_settings))
 
@@ -309,7 +308,6 @@ def test_scan_all_markets_wick_volume_branches(monkeypatch, capsys):
 
     # Breakout: wick не считается, в алерте нет «Объем в тени»
     monkeypatch.setattr(bs, "last_signal_time", {})
-    monkeypatch.setattr(bs, "paused_symbols", {})
     monkeypatch.setattr(bs, "wick_cache", {})
     monkeypatch.setattr(
         bs,
