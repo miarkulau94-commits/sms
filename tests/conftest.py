@@ -7,6 +7,21 @@ import pandas as pd
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _silence_tp_barriers_outside_dedicated_tests(monkeypatch, request):
+    """
+    В остальных тестах Day Open / случайные пивоты 1D не должны резать TP.
+    Модуль tests.test_tp_barriers проверяет барьеры явно.
+    """
+    mod = getattr(request, "module", None)
+    name = getattr(mod, "__name__", "") or ""
+    if name.endswith("test_tp_barriers"):
+        return
+    import bingx_scanner as bs
+
+    monkeypatch.setattr(bs, "find_tp_barrier", lambda *a, **k: None)
+
+
 def make_ohlcv(
     n: int = 80,
     start_price: float = 100.0,

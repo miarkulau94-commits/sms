@@ -461,6 +461,10 @@ def test_bot_menu_commands_list():
         "pivots",
         "rr",
         "stop_buf",
+        "min_rr",
+        "tp_buf",
+        "tp_barriers",
+        "day_open_barrier",
         "deviation",
         "wick_vol",
         "help",
@@ -469,7 +473,7 @@ def test_bot_menu_commands_list():
     assert bs.DEFAULT_PIVOT_RIGHT == 1
     for item in bs.BOT_MENU_COMMANDS:
         assert 3 <= len(item["description"]) <= 256
-        assert any(ch in item["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡📏🔥❓")
+        assert any(ch in item["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡⚖️🧱🚧🌅📏🔥❓")
 
 
 def test_bot_menu_descriptions_have_hints():
@@ -490,6 +494,13 @@ def test_bot_menu_descriptions_have_hints():
     assert "10/1" in by_cmd["pivots"] or "10 / 1" in by_cmd["pivots"]
     assert "RR" in by_cmd["rr"] or "риск" in by_cmd["rr"].lower() or "TP" in by_cmd["rr"]
     assert "стоп" in by_cmd["stop_buf"].lower() or "буфер" in by_cmd["stop_buf"].lower()
+    assert "RR" in by_cmd["min_rr"] or "барьер" in by_cmd["min_rr"].lower()
+    assert "TP" in by_cmd["tp_buf"] or "буфер" in by_cmd["tp_buf"].lower()
+    assert "барьер" in by_cmd["tp_barriers"].lower() or "TP" in by_cmd["tp_barriers"]
+    assert (
+        "Day Open" in by_cmd["day_open_barrier"]
+        or "day" in by_cmd["day_open_barrier"].lower()
+    )
     assert "Entry" in by_cmd["deviation"] or "отклон" in by_cmd["deviation"].lower()
     assert "Wick" in by_cmd["wick_vol"] or "wick" in by_cmd["wick_vol"].lower()
     assert "Справка" in by_cmd["help"]
@@ -546,11 +557,15 @@ def test_status_and_help_text(monkeypatch):
     assert "/wick_vol" in help_t
     assert "/alerts_sniper" in help_t and "/alerts_ordinary" in help_t
     assert "/rr" in help_t and "/stop_buf" in help_t
+    assert "/min_rr" in help_t and "/tp_buf" in help_t and "/tp_barriers" in help_t
+    assert "/day_open_barrier" in help_t
     assert "☰ Меню" in help_t or "Меню" in help_t
     assert "Тип алертов" in st
     assert "Каденс скана" in st and "4h" in st
     assert "Скачивание CSV" in st and "1d" in st
     assert "Wick Volume:" in st
+    assert "TP-барьеры" in st
+    assert "Day Open barrier:" in st
 
     assert "Риск/прибыль" in st or "RR" in st
 
@@ -748,6 +763,95 @@ def test_apply_wick_vol(tmp_path, monkeypatch):
     )
     assert "❌" in bad or "нужно" in bad.lower()
     assert bs.load_bot_settings()["wick_vol_min"] == pytest.approx(15.0)
+
+
+def test_tp_barrier_commands_show_and_confirm(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "42")
+    sent: list[str] = []
+    asked: list[tuple] = []
+    monkeypatch.setattr(
+        bs, "_tg_send", lambda _cid, text, **_k: sent.append(text)
+    )
+    monkeypatch.setattr(
+        bs,
+        "_ask_confirm",
+        lambda _cid, action, _title, payload=None: asked.append(
+            (action, payload or {})
+        ),
+    )
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {
+            "min_rr_fact": 1.0,
+            "tp_barrier_buffer": 0.1,
+            "use_tp_barriers": True,
+        },
+    )
+
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/min_rr"})
+    assert "1" in sent[-1]
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/min_rr 1.5"})
+    assert asked[-1] == ("min_rr", {"min_rr_fact": 1.5})
+
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/tp_buf"})
+    assert "0.1" in sent[-1]
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/tp_buf 0.2"})
+    assert asked[-1] == ("tp_buf", {"tp_barrier_buffer": 0.2})
+
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/tp_barriers"})
+    assert "вкл" in sent[-1].lower()
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/tp_barriers off"})
+    assert asked[-1] == ("tp_barriers", {"use_tp_barriers": False})
+
+
+def test_apply_tp_barrier_settings(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(bs, "SETTINGS_PATH", tmp_path / "bot_settings.json")
+    monkeypatch.setattr(bs, "request_wake", lambda: None)
+    bs.save_bot_settings(bs._default_settings())
+
+    msg = bs._apply_confirmed_action("min_rr", {"min_rr_fact": 1.2})
+    assert "1.2" in msg
+    assert bs.load_bot_settings()["min_rr_fact"] == pytest.approx(1.2)
+    msg2 = bs._apply_confirmed_action("tp_buf", {"tp_barrier_buffer": 0.3})
+    assert "0.3" in msg2
+    assert bs.load_bot_settings()["tp_barrier_buffer"] == pytest.approx(0.3)
+    msg3 = bs._apply_confirmed_action("tp_barriers", {"use_tp_barriers": False})
+    assert "выкл" in msg3.lower()
+    assert bs.load_bot_settings()["use_tp_barriers"] is False
+    msg4 = bs._apply_confirmed_action(
+        "day_open_barrier", {"use_day_open_barrier": True}
+    )
+    assert "ON" in msg4
+    assert bs.load_bot_settings()["use_day_open_barrier"] is True
+
+
+def test_day_open_barrier_command(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "42")
+    sent: list[str] = []
+    asked: list[tuple] = []
+    monkeypatch.setattr(
+        bs, "_tg_send", lambda _cid, text, **_k: sent.append(text)
+    )
+    monkeypatch.setattr(
+        bs,
+        "_ask_confirm",
+        lambda _cid, action, _title, payload=None: asked.append(
+            (action, payload or {})
+        ),
+    )
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {"use_day_open_barrier": False},
+    )
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/day_open_barrier"})
+    assert "OFF" in sent[-1]
+    bs.handle_telegram_message(
+        {"chat": {"id": "42"}, "text": "/day_open_barrier on"}
+    )
+    assert asked[-1] == ("day_open_barrier", {"use_day_open_barrier": True})
 
 
 def test_pivots_wizard_left_then_right(monkeypatch):

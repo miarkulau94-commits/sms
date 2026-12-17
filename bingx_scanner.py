@@ -106,6 +106,24 @@ GLOBAL_RPS_LIMIT = max(1, _env_int("GLOBAL_RPS_LIMIT", 5))
 DEFAULT_WICK_VOL_MIN = _env_float("WICK_VOL_MIN", 20.0)
 DEFAULT_WICK_VOL_STRONG = _env_float("WICK_VOL_STRONG", 40.0)
 
+# TP vs дневные препятствия (пивоты / EQH-EQL / Day Open)
+DEFAULT_MIN_RR_FACT = _env_float("MIN_RR_FACT", 1.0)
+MIN_RR_FACT_MIN, MIN_RR_FACT_MAX = 0.5, 5.0
+DEFAULT_TP_BARRIER_BUFFER = _env_float("TP_BARRIER_BUFFER", 0.1)  # % от барьера
+TP_BARRIER_BUFFER_MIN, TP_BARRIER_BUFFER_MAX = 0.05, 2.0
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or str(raw).strip() == "":
+        return default
+    return str(raw).strip().lower() in {"1", "true", "yes", "on", "да"}
+
+
+DEFAULT_USE_TP_BARRIERS = _env_bool("USE_TP_BARRIERS", True)
+DEFAULT_USE_DAY_OPEN_BARRIER = _env_bool("USE_DAY_OPEN_BARRIER", False)
+EQ_LEVEL_TOL_PCT = 0.15  # допуск «равных» пивотов для EQH/EQL
+
 # Тип алертов (независимо от /mode_* таймфреймов поиска)
 ALERT_FILTER_SNIPER = "sniper_sms"
 ALERT_FILTER_ORDINARY = "ordinary_sms"
@@ -138,6 +156,10 @@ DEFAULT_BOT_SETTINGS: dict = {
     "stop_buffer_pct": DEFAULT_STOP_BUFFER_PCT,
     "wick_vol_min": DEFAULT_WICK_VOL_MIN,
     "wick_vol_strong": DEFAULT_WICK_VOL_STRONG,
+    "min_rr_fact": DEFAULT_MIN_RR_FACT,
+    "tp_barrier_buffer": DEFAULT_TP_BARRIER_BUFFER,
+    "use_tp_barriers": DEFAULT_USE_TP_BARRIERS,
+    "use_day_open_barrier": DEFAULT_USE_DAY_OPEN_BARRIER,
 }
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
@@ -1094,6 +1116,183 @@ def wick_vol_pair_valid(min_pct: float, strong_pct: float) -> bool:
     return 0.0 < mn < st <= 100.0
 
 
+def normalize_min_rr_fact(value) -> float:
+    """Минимальный фактический RR после обрезки TP (0.5…5)."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = DEFAULT_MIN_RR_FACT
+    return max(MIN_RR_FACT_MIN, min(MIN_RR_FACT_MAX, v))
+
+
+def normalize_tp_barrier_buffer(value) -> float:
+    """Буфер TP от дневного барьера в % (0.05…2.0)."""
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        v = DEFAULT_TP_BARRIER_BUFFER
+    return max(TP_BARRIER_BUFFER_MIN, min(TP_BARRIER_BUFFER_MAX, v))
+
+
+def normalize_use_tp_barriers(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return bool(DEFAULT_USE_TP_BARRIERS)
+    if isinstance(value, (int, float)):
+        return bool(value)
+    s = str(value).strip().lower()
+    if s in {"1", "true", "yes", "on", "да", "вкл", "enable", "enabled"}:
+        return True
+    if s in {"0", "false", "no", "off", "нет", "выкл", "disable", "disabled"}:
+        return False
+    return bool(DEFAULT_USE_TP_BARRIERS)
+
+
+def normalize_use_day_open_barrier(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return bool(DEFAULT_USE_DAY_OPEN_BARRIER)
+    if isinstance(value, (int, float)):
+        return bool(value)
+    s = str(value).strip().lower()
+    if s in {"1", "true", "yes", "on", "да", "вкл", "enable", "enabled"}:
+        return True
+    if s in {"0", "false", "no", "off", "нет", "выкл", "disable", "disabled"}:
+        return False
+    return bool(DEFAULT_USE_DAY_OPEN_BARRIER)
+
+
+def _eq_levels_from_pivots(
+    pivots: list[dict],
+    *,
+    tol_pct: float = EQ_LEVEL_TOL_PCT,
+) -> list[float]:
+    """EQH/EQL: среднее двух соседних пивотов с близкой ценой."""
+    levels: list[float] = []
+    prices = [float(p["price"]) for p in pivots if p.get("price") is not None]
+    for i in range(1, len(prices)):
+        a, b = prices[i - 1], prices[i]
+        base = max(abs(a), abs(b), 1e-12)
+        if abs(a - b) / base * 100.0 <= tol_pct:
+            levels.append((a + b) / 2.0)
+    return levels
+
+
+def find_tp_barrier(
+    df_1d: pd.DataFrame,
+    direction: str,
+    entry: float,
+    tp: float,
+    *,
+    left: int = DEFAULT_PIVOT_LEFT,
+    right: int = DEFAULT_PIVOT_RIGHT,
+    use_day_open: bool = False,
+) -> float | None:
+    """
+    Ближайшее дневное препятствие между Entry и TP.
+    LONG: пивоты High / EQH [ / Day Open ] в (entry, tp).
+    SHORT: пивоты Low / EQL [ / Day Open ] в (tp, entry).
+    Day Open учитывается только если use_day_open=True (дефолт False).
+    """
+    if df_1d is None or getattr(df_1d, "empty", True):
+        return None
+    try:
+        entry_f = float(entry)
+        tp_f = float(tp)
+    except (TypeError, ValueError):
+        return None
+    if entry_f <= 0 or tp_f <= 0:
+        return None
+
+    work = df_1d.reset_index(drop=True)
+    highs, lows = find_pivots(work, left=left, right=right)
+    d = str(direction).lower()
+    is_long = d in {"bullish", "long"}
+    include_day_open = bool(use_day_open)
+
+    candidates: list[float] = []
+    if is_long:
+        lo, hi = entry_f, tp_f
+        if not (hi > lo):
+            return None
+        for p in highs:
+            price = float(p["price"])
+            if lo < price < hi:
+                candidates.append(price)
+        for price in _eq_levels_from_pivots(highs):
+            if lo < price < hi:
+                candidates.append(price)
+        if include_day_open:
+            day_open = float(work["open"].iloc[-1])
+            if lo < day_open < hi:
+                candidates.append(day_open)
+        if not candidates:
+            return None
+        return float(min(candidates))  # ближайший к entry сверху
+
+    # SHORT
+    lo, hi = tp_f, entry_f
+    if not (hi > lo):
+        return None
+    for p in lows:
+        price = float(p["price"])
+        if lo < price < hi:
+            candidates.append(price)
+    for price in _eq_levels_from_pivots(lows):
+        if lo < price < hi:
+            candidates.append(price)
+    if include_day_open:
+        day_open = float(work["open"].iloc[-1])
+        if lo < day_open < hi:
+            candidates.append(day_open)
+    if not candidates:
+        return None
+    return float(max(candidates))  # ближайший к entry снизу
+
+
+def adjust_tp_for_barrier(
+    direction: str,
+    entry: float,
+    stop: float,
+    tp: float,
+    barrier: float | None,
+    *,
+    buffer_pct: float = DEFAULT_TP_BARRIER_BUFFER,
+) -> tuple[float, float, bool]:
+    """
+    Обрезает TP до barrier±buffer. Возвращает (tp_new, rr_fact, adjusted).
+    """
+    entry_f = float(entry)
+    stop_f = float(stop)
+    tp_f = float(tp)
+    risk = abs(entry_f - stop_f)
+    if risk <= 0:
+        return tp_f, 0.0, False
+    rr_orig = abs(tp_f - entry_f) / risk
+    if barrier is None:
+        return tp_f, float(rr_orig), False
+
+    buf = normalize_tp_barrier_buffer(buffer_pct) / 100.0
+    b = float(barrier)
+    d = str(direction).lower()
+    if d in {"bullish", "long"}:
+        tp_new = b * (1.0 - buf)
+        if tp_new <= entry_f:
+            return tp_f, float(rr_orig), False
+        if tp_new >= tp_f:
+            return tp_f, float(rr_orig), False
+    else:
+        tp_new = b * (1.0 + buf)
+        if tp_new >= entry_f:
+            return tp_f, float(rr_orig), False
+        if tp_new <= tp_f:
+            return tp_f, float(rr_orig), False
+    rr_fact = abs(tp_new - entry_f) / risk
+    return float(tp_new), float(rr_fact), True
+
+
 def levels_from_structure(
     direction: str,
     entry: float,
@@ -1406,6 +1605,20 @@ def _default_settings() -> dict:
         "wick_vol_strong": float(
             normalize_wick_vol_strong(DEFAULT_BOT_SETTINGS["wick_vol_strong"])
         ),
+        "min_rr_fact": float(
+            normalize_min_rr_fact(DEFAULT_BOT_SETTINGS["min_rr_fact"])
+        ),
+        "tp_barrier_buffer": float(
+            normalize_tp_barrier_buffer(DEFAULT_BOT_SETTINGS["tp_barrier_buffer"])
+        ),
+        "use_tp_barriers": bool(
+            normalize_use_tp_barriers(DEFAULT_BOT_SETTINGS["use_tp_barriers"])
+        ),
+        "use_day_open_barrier": bool(
+            normalize_use_day_open_barrier(
+                DEFAULT_BOT_SETTINGS["use_day_open_barrier"]
+            )
+        ),
     }
 
 
@@ -1471,6 +1684,30 @@ def load_bot_settings() -> dict:
                                 DEFAULT_BOT_SETTINGS["wick_vol_strong"],
                             )
                         ),
+                        "min_rr_fact": normalize_min_rr_fact(
+                            raw.get(
+                                "min_rr_fact",
+                                DEFAULT_BOT_SETTINGS["min_rr_fact"],
+                            )
+                        ),
+                        "tp_barrier_buffer": normalize_tp_barrier_buffer(
+                            raw.get(
+                                "tp_barrier_buffer",
+                                DEFAULT_BOT_SETTINGS["tp_barrier_buffer"],
+                            )
+                        ),
+                        "use_tp_barriers": normalize_use_tp_barriers(
+                            raw.get(
+                                "use_tp_barriers",
+                                DEFAULT_BOT_SETTINGS["use_tp_barriers"],
+                            )
+                        ),
+                        "use_day_open_barrier": normalize_use_day_open_barrier(
+                            raw.get(
+                                "use_day_open_barrier",
+                                DEFAULT_BOT_SETTINGS["use_day_open_barrier"],
+                            )
+                        ),
                     }
         except Exception as exc:
             print(f"[warn] load_bot_settings: {exc}")
@@ -1532,6 +1769,30 @@ def save_bot_settings(settings: dict) -> dict:
             settings.get(
                 "wick_vol_strong",
                 DEFAULT_BOT_SETTINGS["wick_vol_strong"],
+            )
+        ),
+        "min_rr_fact": normalize_min_rr_fact(
+            settings.get(
+                "min_rr_fact",
+                DEFAULT_BOT_SETTINGS["min_rr_fact"],
+            )
+        ),
+        "tp_barrier_buffer": normalize_tp_barrier_buffer(
+            settings.get(
+                "tp_barrier_buffer",
+                DEFAULT_BOT_SETTINGS["tp_barrier_buffer"],
+            )
+        ),
+        "use_tp_barriers": normalize_use_tp_barriers(
+            settings.get(
+                "use_tp_barriers",
+                DEFAULT_BOT_SETTINGS["use_tp_barriers"],
+            )
+        ),
+        "use_day_open_barrier": normalize_use_day_open_barrier(
+            settings.get(
+                "use_day_open_barrier",
+                DEFAULT_BOT_SETTINGS["use_day_open_barrier"],
             )
         ),
     }
@@ -1719,8 +1980,22 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
             wick_vol_strong = normalize_wick_vol_strong(
                 live.get("wick_vol_strong", DEFAULT_WICK_VOL_STRONG)
             )
+            use_tp_barriers = normalize_use_tp_barriers(
+                live.get("use_tp_barriers", DEFAULT_USE_TP_BARRIERS)
+            )
+            use_day_open_barrier = normalize_use_day_open_barrier(
+                live.get("use_day_open_barrier", DEFAULT_USE_DAY_OPEN_BARRIER)
+            )
+            min_rr_fact = normalize_min_rr_fact(
+                live.get("min_rr_fact", DEFAULT_MIN_RR_FACT)
+            )
+            tp_barrier_buffer = normalize_tp_barrier_buffer(
+                live.get("tp_barrier_buffer", DEFAULT_TP_BARRIER_BUFFER)
+            )
             scan_tfs_label = ", ".join(signal_tfs)
             need_tfs = data_tfs_needed(signal_tfs)
+            if use_tp_barriers and "1d" not in need_tfs:
+                need_tfs = [*need_tfs, "1d"]
             cadence_tf = scan_cadence_tf(signal_tfs)
 
             print(
@@ -1849,6 +2124,55 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                             item["wick_vol_tag"] = "weak"
                             item["wick_vol_note"] = (
                                 f"⚠️ Слабый объем в тени ({wick_pct:.0f}%)"
+                            )
+                    # Дневные препятствия → обрезка TP (SMS и Breakout)
+                    entry_v = float(item.get("entry", 0) or 0)
+                    stop_v = float(item.get("stop", 0) or 0)
+                    tp_v = float(item.get("tp", 0) or 0)
+                    risk_v = abs(entry_v - stop_v)
+                    rr_plan = normalize_tp_rr(item.get("tp_rr", tp_rr))
+                    rr_fact = (
+                        (abs(tp_v - entry_v) / risk_v) if risk_v > 0 else rr_plan
+                    )
+                    item["tp_original"] = tp_v
+                    item["rr_fact"] = float(rr_fact)
+                    item["tp_barrier"] = None
+                    item["tp_barrier_adjusted"] = False
+                    item["use_tp_barriers"] = use_tp_barriers
+                    if use_tp_barriers:
+                        df_1d = dfs.get("1d")
+                        barrier = find_tp_barrier(
+                            df_1d,
+                            str(item.get("direction", "")),
+                            entry_v,
+                            tp_v,
+                            left=pivot_left,
+                            right=pivot_right,
+                            use_day_open=use_day_open_barrier,
+                        )
+                        tp_new, rr_new, adjusted = adjust_tp_for_barrier(
+                            str(item.get("direction", "")),
+                            entry_v,
+                            stop_v,
+                            tp_v,
+                            barrier,
+                            buffer_pct=tp_barrier_buffer,
+                        )
+                        if adjusted:
+                            if rr_new < min_rr_fact:
+                                st = str(item.get("signal_type", "SMS") or "SMS")
+                                print(
+                                    f"[skip] {st} RR too low after TP barrier: "
+                                    f"{symbol} (rr={rr_new:.2f})"
+                                )
+                                continue
+                            item["tp"] = tp_new
+                            item["rr_fact"] = float(rr_new)
+                            item["tp_barrier"] = float(barrier) if barrier is not None else None
+                            item["tp_barrier_adjusted"] = True
+                        else:
+                            item["tp_barrier"] = (
+                                float(barrier) if barrier is not None else None
                             )
                     item["scan_tfs"] = scan_tfs_label
                     item["alert_filter"] = alert_filter
@@ -2058,7 +2382,18 @@ def send_telegram_alert(signal: dict) -> bool:
             buf_v = normalize_stop_buffer_pct(
                 signal.get("stop_buffer_pct", DEFAULT_STOP_BUFFER_PCT)
             )
-            lines.append(f"Риск/прибыль: RR 1:{rr_v:g}, буфер стопа {buf_v:g}%")
+            if signal.get("rr_fact") is not None:
+                try:
+                    rr_show = float(signal["rr_fact"])
+                except (TypeError, ValueError):
+                    rr_show = rr_v
+                lines.append(
+                    f"Риск/прибыль: RR факт 1:{rr_show:g}, буфер стопа {buf_v:g}%"
+                )
+            else:
+                lines.append(
+                    f"Риск/прибыль: RR 1:{rr_v:g}, буфер стопа {buf_v:g}%"
+                )
         if signal.get("price_now") is not None:
             price_now = float(signal["price_now"])
             dev_pct = float(signal.get("entry_deviation_pct", 0.0))
@@ -2091,9 +2426,25 @@ def send_telegram_alert(signal: dict) -> bool:
             [
                 f"Стоп-Лосс (SL): {_fmt_price(signal['stop'])}",
                 f"Тейк-Профит (TP): {_fmt_price(signal['tp'])}",
-                f"Время свечи сигнала: {html.escape(time_msk)}",
             ]
         )
+        if signal.get("use_tp_barriers"):
+            if signal.get("tp_barrier_adjusted"):
+                tp_was = signal.get("tp_original", signal.get("tp"))
+                tp_now = signal.get("tp")
+                rr_f = signal.get("rr_fact")
+                try:
+                    rr_txt = f"{float(rr_f):g}" if rr_f is not None else "?"
+                except (TypeError, ValueError):
+                    rr_txt = "?"
+                lines.append(
+                    "⚠️ TP скорректирован до дневного препятствия "
+                    f"(было {_fmt_price(tp_was)}, стало {_fmt_price(tp_now)}), "
+                    f"RR факт 1:{rr_txt}"
+                )
+            else:
+                lines.append("✅ TP свободен (препятствий нет)")
+        lines.append(f"Время свечи сигнала: {html.escape(time_msk)}")
         text = "\n".join(lines)
 
         url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
@@ -2169,6 +2520,10 @@ BOT_MENU_COMMANDS: list[dict[str, str]] = [
     {"command": "pivots", "description": "📐 Пивоты Left/Right (дефолт 10/1)"},
     {"command": "rr", "description": "💰 Прибыль RR 1:N (TP = N×риск)"},
     {"command": "stop_buf", "description": "🛡 Буфер стопа за пивотом (%)"},
+    {"command": "min_rr", "description": "⚖️ Мин. факт. RR после барьера TP"},
+    {"command": "tp_buf", "description": "🧱 Буфер TP от дневного препятствия (%)"},
+    {"command": "tp_barriers", "description": "🚧 Учёт дневных барьеров TP вкл/выкл"},
+    {"command": "day_open_barrier", "description": "🌅 Day Open как барьер TP вкл/выкл"},
     {"command": "deviation", "description": "📏 Отклонение от Entry (макс. %)"},
     {"command": "wick_vol", "description": "🔥 Wick Volume % (SMS)"},
     {"command": "help", "description": "❓ Справка по командам и подтверждению"},
@@ -2390,6 +2745,18 @@ def _settings_status_text() -> str:
     wick_strong = normalize_wick_vol_strong(
         s.get("wick_vol_strong", DEFAULT_WICK_VOL_STRONG)
     )
+    min_rr = normalize_min_rr_fact(s.get("min_rr_fact", DEFAULT_MIN_RR_FACT))
+    tp_buf = normalize_tp_barrier_buffer(
+        s.get("tp_barrier_buffer", DEFAULT_TP_BARRIER_BUFFER)
+    )
+    use_barriers = normalize_use_tp_barriers(
+        s.get("use_tp_barriers", DEFAULT_USE_TP_BARRIERS)
+    )
+    use_day_open = normalize_use_day_open_barrier(
+        s.get("use_day_open_barrier", DEFAULT_USE_DAY_OPEN_BARRIER)
+    )
+    barriers_label = "вкл" if use_barriers else "выкл"
+    day_open_label = "ON" if use_day_open else "OFF"
     sleep_s = seconds_until_next_selected_candles(signal_tfs)
     return (
         f"<b>Статус бота</b>\n"
@@ -2402,6 +2769,10 @@ def _settings_status_text() -> str:
         f"Pivot: Left=<b>{left}</b> Right=<b>{right}</b>\n"
         f"Риск/прибыль: RR <b>1:{tp_rr:g}</b>, "
         f"буфер стопа <b>{stop_buf:g}%</b>\n"
+        f"TP-барьеры: <b>{barriers_label}</b>, "
+        f"min RR факт <b>{min_rr:g}</b>, "
+        f"буфер TP <b>{tp_buf:g}%</b>\n"
+        f"Day Open barrier: <b>{day_open_label}</b>\n"
         f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
         f"Wick Volume: min=<b>{wick_min:g}%</b> / "
         f"strong=<b>{wick_strong:g}%</b>\n"
@@ -2440,7 +2811,17 @@ def _help_text() -> str:
         "💰 /rr — TP как N×риск (RR 1:N), дефолт 2\n"
         "   пример: <code>/rr 2</code> или <code>/rr 1.5</code> (0.5…10)\n"
         "🛡 /stop_buf — буфер стопа за пивотом %\n"
-        "   пример: <code>/stop_buf 0.2</code> (0.05…2.0)\n\n"
+        "   пример: <code>/stop_buf 0.2</code> (0.05…2.0)\n"
+        "⚖️ /min_rr — мин. факт. RR после обрезки TP барьером\n"
+        "   пример: <code>/min_rr 1.0</code> (0.5…5.0)\n"
+        "🧱 /tp_buf — буфер TP от дневного препятствия %\n"
+        "   пример: <code>/tp_buf 0.1</code> (0.05…2.0)\n"
+        "🚧 /tp_barriers — учёт дневных барьеров TP вкл/выкл\n"
+        "   пример: <code>/tp_barriers on</code> / "
+        "<code>/tp_barriers off</code>\n"
+        "🌅 /day_open_barrier — Day Open как барьер TP (дефолт выкл)\n"
+        "   пример: <code>/day_open_barrier on</code> / "
+        "<code>/day_open_barrier off</code>\n\n"
         "<b>Entry</b>\n"
         "📏 /deviation — макс. отклонение цены от Entry\n"
         "   пример: <code>/deviation 1.5</code> (0.1…5.0%)\n\n"
@@ -2555,6 +2936,40 @@ def _apply_confirmed_action(action: str, payload: dict) -> str:
             f"🔥 Wick Volume: min=<b>{wmin:g}%</b> / "
             f"strong=<b>{wstrong:g}%</b>"
         )
+    if action == "min_rr":
+        v = normalize_min_rr_fact(
+            payload.get("min_rr_fact", DEFAULT_MIN_RR_FACT)
+        )
+        settings["min_rr_fact"] = v
+        save_bot_settings(settings)
+        request_wake()
+        return f"⚖️ Мин. факт. RR после барьера: <b>{v:g}</b>"
+    if action == "tp_buf":
+        v = normalize_tp_barrier_buffer(
+            payload.get("tp_barrier_buffer", DEFAULT_TP_BARRIER_BUFFER)
+        )
+        settings["tp_barrier_buffer"] = v
+        save_bot_settings(settings)
+        request_wake()
+        return f"🧱 Буфер TP от препятствия: <b>{v:g}%</b>"
+    if action == "tp_barriers":
+        on = normalize_use_tp_barriers(
+            payload.get("use_tp_barriers", DEFAULT_USE_TP_BARRIERS)
+        )
+        settings["use_tp_barriers"] = on
+        save_bot_settings(settings)
+        request_wake()
+        state = "вкл" if on else "выкл"
+        return f"🚧 Учёт дневных барьеров TP: <b>{state}</b>"
+    if action == "day_open_barrier":
+        on = normalize_use_day_open_barrier(
+            payload.get("use_day_open_barrier", DEFAULT_USE_DAY_OPEN_BARRIER)
+        )
+        settings["use_day_open_barrier"] = on
+        save_bot_settings(settings)
+        request_wake()
+        state = "ON" if on else "OFF"
+        return f"🌅 Day Open barrier: <b>{state}</b>"
     return "Неизвестное действие."
 
 
@@ -2802,6 +3217,177 @@ def handle_telegram_message(msg: dict) -> None:
                 f"strong=<b>{wstrong:g}%</b>?"
             ),
             payload={"wick_vol_min": wmin, "wick_vol_strong": wstrong},
+        )
+        return
+
+    if cmd in ("/min_rr", "/min_rr_fact"):
+        parts = text.split()
+        s = load_bot_settings()
+        current = normalize_min_rr_fact(
+            s.get("min_rr_fact", DEFAULT_MIN_RR_FACT)
+        )
+        if len(parts) < 2:
+            _tg_send(
+                chat_id,
+                f"Мин. факт. RR после барьера TP: <b>{current:g}</b>.\n"
+                f"Изменить: <code>/min_rr 1.0</code>\n"
+                f"(допустимо {MIN_RR_FACT_MIN}…{MIN_RR_FACT_MAX})",
+            )
+            return
+        try:
+            raw_v = float(parts[1].replace(",", "."))
+        except ValueError:
+            _tg_send(
+                chat_id,
+                "Нужно число, например <code>/min_rr 1.0</code> "
+                f"(от {MIN_RR_FACT_MIN} до {MIN_RR_FACT_MAX}).",
+            )
+            return
+        if not (MIN_RR_FACT_MIN <= raw_v <= MIN_RR_FACT_MAX):
+            _tg_send(
+                chat_id,
+                f"Значение вне диапазона: нужно "
+                f"{MIN_RR_FACT_MIN}…{MIN_RR_FACT_MAX}.",
+            )
+            return
+        v = normalize_min_rr_fact(raw_v)
+        _ask_confirm(
+            chat_id,
+            "min_rr",
+            f"Установить мин. факт. RR: <b>{v:g}</b>?",
+            payload={"min_rr_fact": v},
+        )
+        return
+
+    if cmd in ("/tp_buf", "/tp_barrier_buffer"):
+        parts = text.split()
+        s = load_bot_settings()
+        current = normalize_tp_barrier_buffer(
+            s.get("tp_barrier_buffer", DEFAULT_TP_BARRIER_BUFFER)
+        )
+        if len(parts) < 2:
+            _tg_send(
+                chat_id,
+                f"Буфер TP от дневного препятствия: <b>{current:g}%</b>.\n"
+                f"Изменить: <code>/tp_buf 0.1</code>\n"
+                f"(допустимо {TP_BARRIER_BUFFER_MIN}…{TP_BARRIER_BUFFER_MAX})",
+            )
+            return
+        try:
+            raw_v = float(parts[1].replace(",", "."))
+        except ValueError:
+            _tg_send(
+                chat_id,
+                "Нужно число, например <code>/tp_buf 0.1</code> "
+                f"(от {TP_BARRIER_BUFFER_MIN} до {TP_BARRIER_BUFFER_MAX}).",
+            )
+            return
+        if not (TP_BARRIER_BUFFER_MIN <= raw_v <= TP_BARRIER_BUFFER_MAX):
+            _tg_send(
+                chat_id,
+                f"Значение вне диапазона: нужно "
+                f"{TP_BARRIER_BUFFER_MIN}…{TP_BARRIER_BUFFER_MAX}%.",
+            )
+            return
+        v = normalize_tp_barrier_buffer(raw_v)
+        _ask_confirm(
+            chat_id,
+            "tp_buf",
+            f"Установить буфер TP от препятствия: <b>{v:g}%</b>?",
+            payload={"tp_barrier_buffer": v},
+        )
+        return
+
+    if cmd in ("/tp_barriers", "/tp_barrier"):
+        parts = text.split()
+        s = load_bot_settings()
+        current = normalize_use_tp_barriers(
+            s.get("use_tp_barriers", DEFAULT_USE_TP_BARRIERS)
+        )
+        cur_label = "вкл" if current else "выкл"
+        if len(parts) < 2:
+            _tg_send(
+                chat_id,
+                f"Учёт дневных барьеров TP: <b>{cur_label}</b>.\n"
+                f"Изменить: <code>/tp_barriers on</code> или "
+                f"<code>/tp_barriers off</code>",
+            )
+            return
+        raw = parts[1].strip().lower()
+        if raw in {"1", "true", "on", "yes", "да", "вкл", "enable", "enabled"}:
+            new_v = True
+        elif raw in {
+            "0",
+            "false",
+            "off",
+            "no",
+            "нет",
+            "выкл",
+            "disable",
+            "disabled",
+        }:
+            new_v = False
+        else:
+            _tg_send(
+                chat_id,
+                "Нужно <code>on</code>/<code>off</code> "
+                "(или вкл/выкл), например "
+                "<code>/tp_barriers on</code>.",
+            )
+            return
+        label = "вкл" if new_v else "выкл"
+        _ask_confirm(
+            chat_id,
+            "tp_barriers",
+            f"Учёт дневных барьеров TP: <b>{label}</b>?",
+            payload={"use_tp_barriers": new_v},
+        )
+        return
+
+    if cmd in ("/day_open_barrier", "/day_open"):
+        parts = text.split()
+        s = load_bot_settings()
+        current = normalize_use_day_open_barrier(
+            s.get("use_day_open_barrier", DEFAULT_USE_DAY_OPEN_BARRIER)
+        )
+        cur_label = "ON" if current else "OFF"
+        if len(parts) < 2:
+            _tg_send(
+                chat_id,
+                f"Day Open barrier: <b>{cur_label}</b> "
+                f"(дефолт OFF — только пивоты/EQH·EQL).\n"
+                f"Изменить: <code>/day_open_barrier on</code> или "
+                f"<code>/day_open_barrier off</code>",
+            )
+            return
+        raw = parts[1].strip().lower()
+        if raw in {"1", "true", "on", "yes", "да", "вкл", "enable", "enabled"}:
+            new_v = True
+        elif raw in {
+            "0",
+            "false",
+            "off",
+            "no",
+            "нет",
+            "выкл",
+            "disable",
+            "disabled",
+        }:
+            new_v = False
+        else:
+            _tg_send(
+                chat_id,
+                "Нужно <code>on</code>/<code>off</code> "
+                "(или вкл/выкл), например "
+                "<code>/day_open_barrier on</code>.",
+            )
+            return
+        label = "ON" if new_v else "OFF"
+        _ask_confirm(
+            chat_id,
+            "day_open_barrier",
+            f"Day Open barrier: <b>{label}</b>?",
+            payload={"use_day_open_barrier": new_v},
         )
         return
 

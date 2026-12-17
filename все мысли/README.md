@@ -4,7 +4,7 @@
 
 | Файл | Зачем |
 |------|--------|
-| **[ПАМЯТЬ_ПРОЕКТА.md](ПАМЯТЬ_ПРОЕКТА.md)** | Архитектура, цикл, Telegram (`/mode_*` + `/alerts_*`), каденс CSV, Wick Volume, VPS, промпт для AI |
+| **[ПАМЯТЬ_ПРОЕКТА.md](ПАМЯТЬ_ПРОЕКТА.md)** | Архитектура, цикл, Telegram, каденс CSV, Wick Volume, TP-барьеры, VPS, промпт для AI |
 | **[ИСТОРИЯ_РЕШЕНИЙ.md](ИСТОРИЯ_РЕШЕНИЙ.md)** | Хронология решений, дефолты, бэктест-заметки, чеклист деплоя |
 | **ГРАБЛИ.md** (локально) | Журнал ошибок AI — в `.gitignore`, не коммитить |
 
@@ -24,7 +24,9 @@
 
 | Коммит | Суть |
 |--------|------|
-| (след.) | RPS=5, retry 100410 (1×/2с), кэш CSV 4h/1d |
+| (след.) | Day Open barrier выкл по умолчанию + `/day_open_barrier` |
+| (пред.) | Дневные барьеры TP: `/min_rr` `/tp_buf` `/tp_barriers`, `find_tp_barrier` |
+| (пред.) | RPS=5, retry 100410 (1×/2с), кэш CSV 4h/1d |
 | `ce8d4bf` | Telegram `/wick_vol` / `/wick` + строка в `/status` |
 | `a244c37` / `9d79cf1` | SMS Wick Volume % + доки/покрытие тестов |
 | `1ad41eb` | локальный `ГРАБЛИ.md` (gitignore), `.cursorrules`, доки |
@@ -39,4 +41,5 @@
 - `/rr N` = TP = N×риск; `/stop_buf X` = буфер стопа % за пивотом.  
 - Каденс: 1h≈час, 4h≈4ч, 1d≈сутки; CSV: 1d→только 1d, 4h→4h+1d, 1h→все три.  
 - SMS Wick: только в `scan_all_markets`; пороги `/wick_vol` (или `.env`); `< min` skip; в алерте «Объем в тени»; Breakout без фильтра.  
+- TP-барьеры: дневные пивоты/EQH·EQL режут TP; Day Open опционально (дефолт выкл); `/tp_barriers` `/day_open_barrier` `/min_rr` `/tp_buf`; низкий RR факт → skip.  
 - VPS: после `git pull` сверяй `/status` и `data/bot_settings.json` (settings не в git).

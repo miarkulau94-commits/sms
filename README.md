@@ -43,12 +43,17 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 | 📐 `/pivots` | Pivot Left/Right (дефолт **10/1**) |
 | 💰 `/rr` | Прибыль RR 1:N (TP = N×риск), дефолт **2** |
 | 🛡 `/stop_buf` | Буфер стопа за пивотом %, дефолт **0.2** |
+| ⚖️ `/min_rr` | Мин. факт. RR после обрезки TP барьером, дефолт **1.0** |
+| 🧱 `/tp_buf` | Буфер TP от дневного препятствия %, дефолт **0.1** |
+| 🚧 `/tp_barriers` | Учёт дневных барьеров TP вкл/выкл, дефолт **вкл** |
+| 🌅 `/day_open_barrier` | Day Open как барьер TP вкл/выкл, дефолт **выкл** |
 | 📏 `/deviation` | Макс. отклонение тикера от Entry (%) |
 | 🔥 `/wick_vol` | Wick Volume % для SMS (min / strong); алиас `/wick` |
 | ❓ `/help` | справка |
 
 **ТФ и тип алертов независимы:** `/mode_*` (где искать), `/alerts_*` (что слать).  
-**Риск/прибыль:** стоп за структурой (+ буфер), TP = расстояние до стопа × RR.
+**Риск/прибыль:** стоп за структурой (+ буфер), TP = расстояние до стопа × RR.  
+**Дневные барьеры TP:** если между Entry и TP есть дневной пивот / EQH·EQL (и опционально Day Open) — TP обрезается до барьера±буфер; при `rr_fact < MIN_RR_FACT` сигнал skip. Day Open по умолчанию **выкл** (`USE_DAY_OPEN_BARRIER=false`).
 
 Настройки: `data/bot_settings.json` (не в git):
 
@@ -62,7 +67,13 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
   "sniper_sms_only": true,
   "max_entry_deviation": 1.0,
   "tp_rr": 2.0,
-  "stop_buffer_pct": 0.2
+  "stop_buffer_pct": 0.2,
+  "min_rr_fact": 1.0,
+  "tp_barrier_buffer": 0.1,
+  "use_tp_barriers": true,
+  "use_day_open_barrier": false,
+  "wick_vol_min": 20,
+  "wick_vol_strong": 40
 }
 ```
 
@@ -186,6 +197,7 @@ pytest -q
 | `send_history` / `test_history` | `test_history_scripts.py` |
 | бэктест SMS+Breakout | `test_backtest.py` |
 | Wick Volume % (SMS filter + scan branches) | `test_wick_volume.py` |
+| Дневные барьеры TP (`find_tp_barrier`, skip RR) | `test_tp_barriers.py` |
 
 ## Индикатор TradingView
 
@@ -246,6 +258,7 @@ requirements.txt
 - CSV удаляются только при реальном pause (`109415`)  
 - кэш pause-монет 24ч  
 - пауза из Telegram не убивает процесс; mid-scan тоже останавливает алерты  
-- SMS Wick Volume %: `< WICK_VOL_MIN` skip; ошибка 5m → `n/a` (алерт не теряется); Breakout/OTE без фильтра  
+- SMS Wick Volume %: `< WICK_VOL_MIN` skip; ошибка 5m → `n/a` (алерт не теряется); Breakout/OTE без фильтра
+- Дневные барьеры TP: `USE_TP_BARRIERS` / `MIN_RR_FACT` / `TP_BARRIER_BUFFER`; Day Open опционально (`USE_DAY_OPEN_BARRIER=false`); команды `/tp_barriers`, `/day_open_barrier`, `/min_rr`, `/tp_buf`  
 - отчёты бэктеста (`тест стратегии/backtest_results*`) локальные — в git не кладём без команды  
 

@@ -251,6 +251,7 @@ def test_scan_all_markets_wick_volume_branches(monkeypatch, capsys):
         "wick_vol_strong": 40.0,
         "tp_rr": 2.0,
         "stop_buffer_pct": 0.2,
+        "use_tp_barriers": False,
     }
 
     cases = [

@@ -72,6 +72,12 @@ PROJECT_SCANNER_API = [
     "normalize_wick_vol_min",
     "normalize_wick_vol_strong",
     "wick_vol_pair_valid",
+    "normalize_min_rr_fact",
+    "normalize_tp_barrier_buffer",
+    "normalize_use_tp_barriers",
+    "normalize_use_day_open_barrier",
+    "find_tp_barrier",
+    "adjust_tp_for_barrier",
     "_env_float",
     "levels_from_structure",
     "entry_deviation_exceeded",
@@ -292,13 +298,17 @@ def test_bot_menu_commands_include_pivots_and_modes():
         "pivots",
         "rr",
         "stop_buf",
+        "min_rr",
+        "tp_buf",
+        "tp_barriers",
+        "day_open_barrier",
         "deviation",
         "wick_vol",
         "help",
     } <= cmds
     # визуальные подсказки в description
     assert all(
-        any(ch in c["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡📏🔥❓")
+        any(ch in c["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡⚖️🧱🚧🌅📏🔥❓")
         for c in bs.BOT_MENU_COMMANDS
     )
 
