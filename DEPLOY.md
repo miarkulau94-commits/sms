@@ -148,7 +148,7 @@ python bingx_scanner.py
   (`1h`/`1h+4h` ≈ час; `4h` ≈ 4ч; `1d` ≈ сутки; CSV только нужные ТФ)
 
 В Telegram придёт сообщение «Бот запущен» и кнопка **Меню** слева внизу.  
-В меню: 📊 `/status`, ⏸ `/pause`, ▶️ `/resume`, ⏱ `/mode_*`, 🎯 `/alerts_*`, 📐 `/pivots`, 💰 `/rr`, 🛡 `/stop_buf`, 📏 `/deviation`, ❓ `/help`.  
+В меню: 📊 `/status`, ⏸ `/pause`, ▶️ `/resume`, ⏱ `/mode_*`, 🎯 `/alerts_*`, 📐 `/pivots`, 💰 `/rr`, 🛡 `/stop_buf`, 📏 `/deviation`, 🔥 `/wick_vol`, ❓ `/help`.  
 При старте бот сбрасывает старый список команд (`deleteMyCommands`) и ставит актуальный.  
 Изменения настроек — только после «✅ Подтвердить».
 

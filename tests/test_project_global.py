@@ -71,6 +71,7 @@ REQUIRED_SCANNER_FUNCS = [
     "normalize_stop_buffer_pct",
     "normalize_wick_vol_min",
     "normalize_wick_vol_strong",
+    "wick_vol_pair_valid",
     "_env_float",
     "levels_from_structure",
     "entry_deviation_exceeded",

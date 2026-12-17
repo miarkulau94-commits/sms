@@ -462,13 +462,14 @@ def test_bot_menu_commands_list():
         "rr",
         "stop_buf",
         "deviation",
+        "wick_vol",
         "help",
     ]
     assert bs.DEFAULT_PIVOT_LEFT == 10
     assert bs.DEFAULT_PIVOT_RIGHT == 1
     for item in bs.BOT_MENU_COMMANDS:
         assert 3 <= len(item["description"]) <= 256
-        assert any(ch in item["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡📏❓")
+        assert any(ch in item["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡📏🔥❓")
 
 
 def test_bot_menu_descriptions_have_hints():
@@ -490,6 +491,7 @@ def test_bot_menu_descriptions_have_hints():
     assert "RR" in by_cmd["rr"] or "риск" in by_cmd["rr"].lower() or "TP" in by_cmd["rr"]
     assert "стоп" in by_cmd["stop_buf"].lower() or "буфер" in by_cmd["stop_buf"].lower()
     assert "Entry" in by_cmd["deviation"] or "отклон" in by_cmd["deviation"].lower()
+    assert "Wick" in by_cmd["wick_vol"] or "wick" in by_cmd["wick_vol"].lower()
     assert "Справка" in by_cmd["help"]
     # чужих команд в меню быть не должно
     assert not {"long", "trap", "fundneg", "fundpos", "set", "reset"} & set(by_cmd)
@@ -541,12 +543,15 @@ def test_status_and_help_text(monkeypatch):
     assert "/pause" in help_t and "Подтвердить" in help_t
     assert "/pivots" in help_t
     assert "/deviation" in help_t
+    assert "/wick_vol" in help_t
     assert "/alerts_sniper" in help_t and "/alerts_ordinary" in help_t
     assert "/rr" in help_t and "/stop_buf" in help_t
     assert "☰ Меню" in help_t or "Меню" in help_t
     assert "Тип алертов" in st
     assert "Каденс скана" in st and "4h" in st
     assert "Скачивание CSV" in st and "1d" in st
+    assert "Wick Volume:" in st
+
     assert "Риск/прибыль" in st or "RR" in st
 
 
@@ -661,6 +666,88 @@ def test_deviation_command_show_and_confirm(monkeypatch):
 
     bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/entry_dev 0.05"})
     assert "вне диапазона" in sent[-1].lower() or "диапазон" in sent[-1].lower()
+
+
+def test_wick_vol_pair_valid():
+    assert bs.wick_vol_pair_valid(20, 40) is True
+    assert bs.wick_vol_pair_valid(15, 50) is True
+    assert bs.wick_vol_pair_valid(0, 40) is False
+    assert bs.wick_vol_pair_valid(20, 20) is False
+    assert bs.wick_vol_pair_valid(50, 40) is False
+    assert bs.wick_vol_pair_valid(20, 100) is True
+    assert bs.wick_vol_pair_valid(20, 100.1) is False
+
+
+def test_wick_vol_command_show_one_two_args_and_validation(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "42")
+    monkeypatch.setattr(bs, "_pending_confirm", {})
+    sent = []
+    asked = []
+    settings = {
+        "paused": False,
+        "signal_tfs": ["1h", "4h"],
+        "wick_vol_min": 20.0,
+        "wick_vol_strong": 40.0,
+    }
+    monkeypatch.setattr(bs, "load_bot_settings", lambda: dict(settings))
+    monkeypatch.setattr(bs, "_tg_send", lambda *a, **k: sent.append(a[1]))
+    monkeypatch.setattr(
+        bs,
+        "_ask_confirm",
+        lambda chat_id, action, title, payload=None: asked.append((action, payload)),
+    )
+
+    # 0 args — показать текущие
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/wick_vol"})
+    assert sent and "min=<b>20%</b>" in sent[0] and "strong=<b>40%</b>" in sent[0]
+
+    # 1 arg — только min, strong как есть
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/wick_vol 15"})
+    assert asked[-1] == (
+        "wick_vol",
+        {"wick_vol_min": 15.0, "wick_vol_strong": 40.0},
+    )
+
+    # 2 args
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/wick_vol 15 50"})
+    assert asked[-1] == (
+        "wick_vol",
+        {"wick_vol_min": 15.0, "wick_vol_strong": 50.0},
+    )
+
+    # алиас /wick
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/wick 10 60"})
+    assert asked[-1][0] == "wick_vol"
+    assert asked[-1][1]["wick_vol_min"] == pytest.approx(10.0)
+    assert asked[-1][1]["wick_vol_strong"] == pytest.approx(60.0)
+
+    # invalid: min >= strong
+    n_asked = len(asked)
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/wick_vol 50 40"})
+    assert len(asked) == n_asked
+    assert "0" in sent[-1] and "min" in sent[-1].lower()
+
+    # invalid: min=0
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/wick_vol 0 40"})
+    assert len(asked) == n_asked
+
+
+def test_apply_wick_vol(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(bs, "SETTINGS_PATH", tmp_path / "bot_settings.json")
+    monkeypatch.setattr(bs, "request_wake", lambda: None)
+    msg = bs._apply_confirmed_action(
+        "wick_vol", {"wick_vol_min": 15.0, "wick_vol_strong": 50.0}
+    )
+    assert "15" in msg and "50" in msg
+    loaded = bs.load_bot_settings()
+    assert loaded["wick_vol_min"] == pytest.approx(15.0)
+    assert loaded["wick_vol_strong"] == pytest.approx(50.0)
+    bad = bs._apply_confirmed_action(
+        "wick_vol", {"wick_vol_min": 60.0, "wick_vol_strong": 40.0}
+    )
+    assert "❌" in bad or "нужно" in bad.lower()
+    assert bs.load_bot_settings()["wick_vol_min"] == pytest.approx(15.0)
 
 
 def test_pivots_wizard_left_then_right(monkeypatch):

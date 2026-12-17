@@ -1029,6 +1029,16 @@ def normalize_wick_vol_strong(value) -> float:
     return max(0.0, min(100.0, pct))
 
 
+def wick_vol_pair_valid(min_pct: float, strong_pct: float) -> bool:
+    """Правило Telegram: 0 < min < strong ≤ 100."""
+    try:
+        mn = float(min_pct)
+        st = float(strong_pct)
+    except (TypeError, ValueError):
+        return False
+    return 0.0 < mn < st <= 100.0
+
+
 def levels_from_structure(
     direction: str,
     entry: float,
@@ -2105,6 +2115,7 @@ BOT_MENU_COMMANDS: list[dict[str, str]] = [
     {"command": "rr", "description": "💰 Прибыль RR 1:N (TP = N×риск)"},
     {"command": "stop_buf", "description": "🛡 Буфер стопа за пивотом (%)"},
     {"command": "deviation", "description": "📏 Отклонение от Entry (макс. %)"},
+    {"command": "wick_vol", "description": "🔥 Wick Volume % (SMS)"},
     {"command": "help", "description": "❓ Справка по командам и подтверждению"},
 ]
 
@@ -2318,6 +2329,12 @@ def _settings_status_text() -> str:
     stop_buf = normalize_stop_buffer_pct(
         s.get("stop_buffer_pct", DEFAULT_STOP_BUFFER_PCT)
     )
+    wick_min = normalize_wick_vol_min(
+        s.get("wick_vol_min", DEFAULT_WICK_VOL_MIN)
+    )
+    wick_strong = normalize_wick_vol_strong(
+        s.get("wick_vol_strong", DEFAULT_WICK_VOL_STRONG)
+    )
     sleep_s = seconds_until_next_selected_candles(signal_tfs)
     return (
         f"<b>Статус бота</b>\n"
@@ -2331,6 +2348,8 @@ def _settings_status_text() -> str:
         f"Риск/прибыль: RR <b>1:{tp_rr:g}</b>, "
         f"буфер стопа <b>{stop_buf:g}%</b>\n"
         f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
+        f"Wick Volume: min=<b>{wick_min:g}%</b> / "
+        f"strong=<b>{wick_strong:g}%</b>\n"
         f"До следующего скана: ~{sleep_s / 60:.0f} мин\n"
         f"Снайпер: 1h→4h+1d; 4h→1d; 1d→снайпера нет\n"
         f"ТФ и тип алертов — отдельно (/mode_* и /alerts_*)"
@@ -2370,6 +2389,11 @@ def _help_text() -> str:
         "<b>Entry</b>\n"
         "📏 /deviation — макс. отклонение цены от Entry\n"
         "   пример: <code>/deviation 1.5</code> (0.1…5.0%)\n\n"
+        "<b>Wick Volume (SMS)</b>\n"
+        "🔥 /wick_vol — пороги объёма в тени (min / strong)\n"
+        "   пример: <code>/wick_vol 15 50</code> или <code>/wick_vol 15</code> "
+        "(только min; 0 &lt; min &lt; strong ≤ 100)\n"
+        "   алиас: /wick\n\n"
         "⚠️ Смена настроек — только после «✅ Подтвердить» (60 сек).\n"
         "💾 CSV качаются по каденсу режима; поиск и алерты — из меню."
     )
@@ -2457,6 +2481,25 @@ def _apply_confirmed_action(action: str, payload: dict) -> str:
         save_bot_settings(settings)
         request_wake()
         return f"🛡 Буфер стопа: <b>{buf:g}%</b> за пивотом/блоком"
+    if action == "wick_vol":
+        wmin = normalize_wick_vol_min(
+            payload.get("wick_vol_min", DEFAULT_WICK_VOL_MIN)
+        )
+        wstrong = normalize_wick_vol_strong(
+            payload.get("wick_vol_strong", DEFAULT_WICK_VOL_STRONG)
+        )
+        if not wick_vol_pair_valid(wmin, wstrong):
+            return (
+                "❌ Wick Volume: нужно <b>0 &lt; min &lt; strong ≤ 100</b>."
+            )
+        settings["wick_vol_min"] = wmin
+        settings["wick_vol_strong"] = wstrong
+        save_bot_settings(settings)
+        request_wake()
+        return (
+            f"🔥 Wick Volume: min=<b>{wmin:g}%</b> / "
+            f"strong=<b>{wstrong:g}%</b>"
+        )
     return "Неизвестное действие."
 
 
@@ -2637,6 +2680,73 @@ def handle_telegram_message(msg: dict) -> None:
             "stop_buf",
             f"Установить буфер стопа: <b>{buf:g}%</b>?",
             payload={"stop_buffer_pct": buf},
+        )
+        return
+
+    if cmd in ("/wick_vol", "/wick"):
+        parts = text.split()
+        s = load_bot_settings()
+        cur_min = normalize_wick_vol_min(
+            s.get("wick_vol_min", DEFAULT_WICK_VOL_MIN)
+        )
+        cur_strong = normalize_wick_vol_strong(
+            s.get("wick_vol_strong", DEFAULT_WICK_VOL_STRONG)
+        )
+        if len(parts) < 2:
+            _tg_send(
+                chat_id,
+                f"Wick Volume: min=<b>{cur_min:g}%</b>, "
+                f"strong=<b>{cur_strong:g}%</b>.\n"
+                f"Изменить: <code>/wick_vol 15 50</code> "
+                f"или только min: <code>/wick_vol 15</code>\n"
+                f"(правило: 0 &lt; min &lt; strong ≤ 100)",
+            )
+            return
+        try:
+            new_min = float(parts[1].replace(",", "."))
+        except ValueError:
+            _tg_send(
+                chat_id,
+                "Нужны числа, например <code>/wick_vol 15 50</code> "
+                "или <code>/wick_vol 15</code>.",
+            )
+            return
+        if len(parts) >= 3:
+            try:
+                new_strong = float(parts[2].replace(",", "."))
+            except ValueError:
+                _tg_send(
+                    chat_id,
+                    "Нужны числа, например <code>/wick_vol 15 50</code>.",
+                )
+                return
+        else:
+            new_strong = cur_strong
+        if not wick_vol_pair_valid(new_min, new_strong):
+            _tg_send(
+                chat_id,
+                "❌ Неверные пороги: нужно "
+                "<b>0 &lt; min &lt; strong ≤ 100</b>.\n"
+                f"Сейчас пытались: min={new_min:g}, strong={new_strong:g}.",
+            )
+            return
+        wmin = normalize_wick_vol_min(new_min)
+        wstrong = normalize_wick_vol_strong(new_strong)
+        if not wick_vol_pair_valid(wmin, wstrong):
+            _tg_send(
+                chat_id,
+                "❌ Неверные пороги после нормализации: "
+                "<b>0 &lt; min &lt; strong ≤ 100</b>.",
+            )
+            return
+        _ask_confirm(
+            chat_id,
+            "wick_vol",
+            (
+                f"Установить Wick Volume: min=<b>{wmin:g}%</b> / "
+                f"strong=<b>{wstrong:g}%</b>?"
+            ),
+            payload={"wick_vol_min": wmin, "wick_vol_strong": wstrong},
         )
         return
 

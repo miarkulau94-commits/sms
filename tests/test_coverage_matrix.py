@@ -69,6 +69,7 @@ PROJECT_SCANNER_API = [
     "normalize_stop_buffer_pct",
     "normalize_wick_vol_min",
     "normalize_wick_vol_strong",
+    "wick_vol_pair_valid",
     "_env_float",
     "levels_from_structure",
     "entry_deviation_exceeded",
@@ -290,11 +291,12 @@ def test_bot_menu_commands_include_pivots_and_modes():
         "rr",
         "stop_buf",
         "deviation",
+        "wick_vol",
         "help",
     } <= cmds
     # визуальные подсказки в description
     assert all(
-        any(ch in c["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡📏❓")
+        any(ch in c["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡📏🔥❓")
         for c in bs.BOT_MENU_COMMANDS
     )
 

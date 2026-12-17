@@ -230,6 +230,7 @@ systemctl status sms-bot --no-pager
 | 💰 Прибыль RR 1:N (TP = N×риск) | `/rr` |
 | 🛡 Буфер стопа за пивотом (%) | `/stop_buf` |
 | 📏 Отклонение от Entry (%) | `/deviation` |
+| 🔥 Wick Volume % (SMS) | `/wick_vol` (`/wick`) |
 | ❓ Справка | `/help` |
 
 Любое изменение — только после **✅ Подтвердить**.  

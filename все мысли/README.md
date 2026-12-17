@@ -20,11 +20,12 @@
 - `тест стратегии/backtest_trades*`
 - пароли VPS
 
-## Срез 2026-12-17
+## Срез 2026-12-18
 
 | Коммит | Суть |
 |--------|------|
-| `a244c37` | SMS Wick Volume % (`check_wick_volume`, пороги 20/40) + `test_wick_volume` |
+| (след.) | Telegram `/wick_vol` / `/wick` + строка в `/status` |
+| `a244c37` / `9d79cf1` | SMS Wick Volume % + доки/покрытие тестов |
 | `1ad41eb` | локальный `ГРАБЛИ.md` (gitignore), `.cursorrules`, доки |
 | `136df60` | mid-scan пауза/режим, strict `only_last`, ТФ+deviation в алерте |
 | `0ca239c` | `/alerts_*` отдельно от `/mode_*` |
@@ -36,5 +37,5 @@
 - `/mode_*` = где искать; `/alerts_*` = что слать — **независимо**.  
 - `/rr N` = TP = N×риск; `/stop_buf X` = буфер стопа % за пивотом.  
 - Каденс: 1h≈час, 4h≈4ч, 1d≈сутки; CSV: 1d→только 1d, 4h→4h+1d, 1h→все три.  
-- SMS Wick: только в `scan_all_markets`; `<20` skip; в алерте «Объем в тени»; Breakout без фильтра.  
+- SMS Wick: только в `scan_all_markets`; пороги `/wick_vol` (или `.env`); `< min` skip; в алерте «Объем в тени»; Breakout без фильтра.  
 - VPS: после `git pull` сверяй `/status` и `data/bot_settings.json` (settings не в git).
