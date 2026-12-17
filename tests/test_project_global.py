@@ -28,8 +28,10 @@ REQUIRED_SCANNER_FUNCS = [
     "_make_exchange",
     "_is_pause_error",
     "_is_retryable_api_error",
+    "_is_too_many_requests_error",
     "_retry_sleep_seconds",
     "_fetch_ohlcv_with_retry",
+    "_env_int",
     "_symbol_to_filename",
     "_csv_path",
     "_ohlcv_to_dataframe",
@@ -132,7 +134,7 @@ def test_market_paused_error_is_exception():
 def test_constants_defined():
     assert bs.TIMEFRAMES == ("1h", "4h", "1d")
     assert "1h" in bs.TIMEFRAME_MS
-    assert bs.GLOBAL_RPS_LIMIT > 0
+    assert bs.GLOBAL_RPS_LIMIT == 5
     assert bs.BOOTSTRAP_DAYS["1h"] > 0
     assert bs.DEFAULT_PIVOT_LEFT == 10
     assert bs.DEFAULT_PIVOT_RIGHT == 1

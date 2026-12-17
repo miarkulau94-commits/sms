@@ -24,7 +24,8 @@
 
 | Коммит | Суть |
 |--------|------|
-| (след.) | Telegram `/wick_vol` / `/wick` + строка в `/status` |
+| (след.) | RPS=5, retry 100410 (1×/2с), кэш CSV 4h/1d |
+| `ce8d4bf` | Telegram `/wick_vol` / `/wick` + строка в `/status` |
 | `a244c37` / `9d79cf1` | SMS Wick Volume % + доки/покрытие тестов |
 | `1ad41eb` | локальный `ГРАБЛИ.md` (gitignore), `.cursorrules`, доки |
 | `136df60` | mid-scan пауза/режим, strict `only_last`, ТФ+deviation в алерте |

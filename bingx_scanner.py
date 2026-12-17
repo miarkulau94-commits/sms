@@ -40,7 +40,6 @@ BOOTSTRAP_DAYS = {
     "4h": 30,
     "1d": 120,
 }
-GLOBAL_RPS_LIMIT = 10
 SCAN_INTERVAL = 60 * 60  # 1 час
 CONFIRM_TTL_SEC = 60
 DEFAULT_PIVOT_LEFT = 10
@@ -49,6 +48,18 @@ PIVOT_LEFT_MIN, PIVOT_LEFT_MAX = 1, 20
 PIVOT_RIGHT_MIN, PIVOT_RIGHT_MAX = 1, 10
 # max_entry_deviation в настройках — в процентах (1.0 = 1%); константа/env — доля (0.01 = 1%)
 MAX_ENTRY_DEVIATION_PCT_MIN, MAX_ENTRY_DEVIATION_PCT_MAX = 0.1, 5.0
+# HTF CSV: не дергать API, если файл ещё «свежий» (сек с mtime)
+_HTF_CSV_CACHE_SEC = {
+    "4h": 4 * 60 * 60,
+    "1d": 24 * 60 * 60,
+}
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(float(os.getenv(name, str(default))))
+    except (TypeError, ValueError):
+        return default
 
 
 def _env_max_entry_deviation_frac() -> float:
@@ -87,6 +98,9 @@ def _env_float(name: str, default: float) -> float:
     except (TypeError, ValueError):
         return default
 
+
+# Лимит запросов к BingX (пауза = 1/RPS). Дефолт 5 → ~0.2 с.
+GLOBAL_RPS_LIMIT = max(1, _env_int("GLOBAL_RPS_LIMIT", 5))
 
 # SMS: доля объёма 5m-свечей в тени пивота (wick volume %)
 DEFAULT_WICK_VOL_MIN = _env_float("WICK_VOL_MIN", 20.0)
@@ -149,7 +163,7 @@ class MarketPausedError(Exception):
 
 
 def rate_limit_sleep() -> None:
-    """Пауза между запросами к BingX (~0.1 с при GLOBAL_RPS_LIMIT=10)."""
+    """Пауза между запросами к BingX (~0.2 с при GLOBAL_RPS_LIMIT=5)."""
     time.sleep(1.0 / GLOBAL_RPS_LIMIT)
 
 
@@ -170,15 +184,23 @@ def _is_pause_error(exc: Exception) -> bool:
     return "is pause" in text or "109415" in text
 
 
-def _is_retryable_api_error(exc: Exception) -> bool:
-    """Временные ошибки BingX: 100410, 109429 (слишком много pause-запросов)."""
+def _is_too_many_requests_error(exc: Exception) -> bool:
+    """BingX 100410 / Too many requests — короткий retry (1 раз)."""
     text = str(exc)
+    low = text.lower()
     return (
         "100410" in text
+        or "too many requests" in low
         or "请稍后重试" in text
-        or "109429" in text
-        or "over 10 error" in text.lower()
     )
+
+
+def _is_retryable_api_error(exc: Exception) -> bool:
+    """Временные ошибки BingX (не 100410): 109429 и т.п."""
+    if _is_too_many_requests_error(exc):
+        return False
+    text = str(exc)
+    return "109429" in text or "over 10 error" in text.lower()
 
 
 def _retry_sleep_seconds(exc: Exception) -> float:
@@ -202,8 +224,9 @@ def _fetch_ohlcv_with_retry(
     timeframe: str,
     since: int | None = None,
     limit: int = 500,
-) -> list:
-    """OHLCV с retry. При pause (109415) — MarketPausedError."""
+) -> list | None:
+    """OHLCV с retry. 100410 → sleep 2 + 1 повтор; pause (109415) → MarketPausedError."""
+    too_many_retries = 0
     while True:
         try:
             batch = exchange.fetch_ohlcv(symbol, timeframe, since=since, limit=limit)
@@ -215,6 +238,19 @@ def _fetch_ohlcv_with_retry(
         except ccxt.ExchangeError as exc:
             if _is_pause_error(exc):
                 raise MarketPausedError(f"{symbol} {timeframe}: {exc}") from exc
+            if _is_too_many_requests_error(exc):
+                if too_many_retries >= 1:
+                    print(
+                        f"[warn] rate limit retry failed: {symbol} {timeframe}"
+                    )
+                    return None
+                too_many_retries += 1
+                print(
+                    f"[retry] {symbol} {timeframe}: 100410/too many requests, "
+                    f"пауза 2 сек, повтор 1/1... ({exc})"
+                )
+                time.sleep(2)
+                continue
             if _is_retryable_api_error(exc):
                 wait = _retry_sleep_seconds(exc)
                 print(
@@ -348,6 +384,25 @@ def update_data(
     if not path.exists():
         print(f"[info] CSV {symbol} {timeframe} не найден — первичная загрузка")
         return download_initial_data(symbol, timeframe=timeframe, exchange=ex)
+
+    # 4h/1d: если CSV ещё свежий — без fetch (режет 100410 на режиме 1h)
+    cache_sec = _HTF_CSV_CACHE_SEC.get(timeframe)
+    if cache_sec is not None:
+        try:
+            age = time.time() - path.stat().st_mtime
+        except OSError:
+            age = cache_sec + 1
+        if age < cache_sec:
+            try:
+                cached = _normalize_ts(pd.read_csv(path, parse_dates=["timestamp"]))
+                if not cached.empty:
+                    print(
+                        f"[cache] {symbol} {timeframe}: CSV свежий "
+                        f"({age / 3600:.1f}ч < {cache_sec / 3600:.0f}ч), без fetch"
+                    )
+                    return cached
+            except Exception:
+                pass  # битый CSV → обычное обновление ниже
 
     try:
         df = _normalize_ts(pd.read_csv(path, parse_dates=["timestamp"]))

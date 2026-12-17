@@ -111,6 +111,7 @@ nano .env
 TELEGRAM_TOKEN=123456:ABC-твой_токен
 TELEGRAM_CHAT_ID=твой_chat_id
 MAX_ENTRY_DEVIATION=0.01
+GLOBAL_RPS_LIMIT=5
 # SMS Wick Volume % (опционально; дефолт 20/40)
 WICK_VOL_MIN=20
 WICK_VOL_STRONG=40

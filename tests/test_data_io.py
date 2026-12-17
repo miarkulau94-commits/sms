@@ -144,3 +144,27 @@ def test_delete_symbol_csvs(tmp_path, monkeypatch):
         (tmp_path / f"BTC_USDT_USDT_{tf}.csv").write_text("x", encoding="utf-8")
     bs._delete_symbol_csvs("BTC/USDT:USDT")
     assert list(tmp_path.glob("*.csv")) == []
+
+
+def test_update_data_4h_uses_fresh_csv_cache(tmp_path, monkeypatch):
+    """Свежий 4h CSV — без fetch_ohlcv (режет 100410 на часовом скане)."""
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    path = tmp_path / "BTC_USDT_USDT_4h.csv"
+    base_ts = pd.Timestamp("2024-01-01", tz="UTC")
+    df0 = pd.DataFrame(
+        {
+            "timestamp": [base_ts, base_ts + pd.Timedelta(hours=4)],
+            "open": [1.0, 1.1],
+            "high": [1.2, 1.3],
+            "low": [0.9, 1.0],
+            "close": [1.1, 1.2],
+            "volume": [10.0, 11.0],
+        }
+    )
+    df0.to_csv(path, index=False)
+    ex = MagicMock()
+    with patch("bingx_scanner._fetch_ohlcv_with_retry") as fetch:
+        out = bs.update_data("BTC/USDT:USDT", timeframe="4h", exchange=ex)
+    assert out is not None
+    assert len(out) == 2
+    fetch.assert_not_called()

@@ -239,7 +239,10 @@ requirements.txt
 - не чаще 1 алерта на монету за 24ч  
 - фильтр свежести Entry: тикер vs `sig['entry']` (`MAX_ENTRY_DEVIATION` / `/deviation`)  
 - `only_last` — без повторных алертов 4h/1d на каждом часовом цикле  
-- ретраи `100410` / `109429`  
+- `GLOBAL_RPS_LIMIT=5` (пауза ~0.2 с между запросами)  
+- `100410` / Too many requests: sleep 2с + **1** повтор; второй fail → `None` + warn  
+- `109429` — длинный retry; `RateLimitExceeded` — пауза 5с  
+- CSV 4h/1d: если файл свежий (<4ч / <24ч) — без fetch (кэш)  
 - CSV удаляются только при реальном pause (`109415`)  
 - кэш pause-монет 24ч  
 - пауза из Telegram не убивает процесс; mid-scan тоже останавливает алерты  

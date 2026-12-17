@@ -44,7 +44,8 @@ def test_is_pause_error(msg, expected):
 @pytest.mark.parametrize(
     "msg, expected",
     [
-        ('{"code":100410,"msg":"请稍后重试"}', True),
+        ('{"code":100410,"msg":"请稍后重试"}', False),  # отдельный путь too_many
+        ("Too many requests", False),
         ('{"code":109429,"msg":"over 10 error"}', True),
         ("is pause 109415", False),
         ("random", False),
@@ -52,6 +53,20 @@ def test_is_pause_error(msg, expected):
 )
 def test_is_retryable_api_error(msg, expected):
     assert bs._is_retryable_api_error(Exception(msg)) is expected
+
+
+@pytest.mark.parametrize(
+    "msg, expected",
+    [
+        ('{"code":100410,"msg":"请稍后重试"}', True),
+        ("Too many requests", True),
+        ("100410", True),
+        ("109429 over 10 error", False),
+        ("random", False),
+    ],
+)
+def test_is_too_many_requests_error(msg, expected):
+    assert bs._is_too_many_requests_error(Exception(msg)) is expected
 
 
 def test_retry_sleep_seconds_default():
@@ -85,16 +100,37 @@ def test_fetch_ohlcv_pause_raises():
         bs._fetch_ohlcv_with_retry(ex, "X/USDT:USDT", "1h")
 
 
-def test_fetch_ohlcv_retries_then_ok():
+def test_fetch_ohlcv_100410_retries_once_then_ok():
     ex = MagicMock()
     ex.fetch_ohlcv.side_effect = [
         ccxt.ExchangeError('{"code":100410,"msg":"请稍后重试"}'),
         [[2, 2, 2, 2, 2, 2]],
     ]
-    with patch("bingx_scanner.rate_limit_sleep"), patch("bingx_scanner.time.sleep"):
+    with patch("bingx_scanner.rate_limit_sleep"), patch(
+        "bingx_scanner.time.sleep"
+    ) as slept:
         out = bs._fetch_ohlcv_with_retry(ex, "BTC/USDT:USDT", "1h")
     assert out == [[2, 2, 2, 2, 2, 2]]
     assert ex.fetch_ohlcv.call_count == 2
+    slept.assert_called_with(2)
+
+
+def test_fetch_ohlcv_100410_twice_returns_none(capsys):
+    ex = MagicMock()
+    ex.fetch_ohlcv.side_effect = [
+        ccxt.ExchangeError("100410 Too many requests"),
+        ccxt.ExchangeError("100410 Too many requests"),
+    ]
+    with patch("bingx_scanner.rate_limit_sleep"), patch("bingx_scanner.time.sleep"):
+        out = bs._fetch_ohlcv_with_retry(ex, "ETH/USDT:USDT", "4h")
+    assert out is None
+    assert ex.fetch_ohlcv.call_count == 2
+    err = capsys.readouterr().out
+    assert "[warn] rate limit retry failed: ETH/USDT:USDT 4h" in err
+
+
+def test_global_rps_limit_default_is_five():
+    assert bs.GLOBAL_RPS_LIMIT == 5
 
 
 def test_symbol_to_filename():
