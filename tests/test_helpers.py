@@ -237,6 +237,48 @@ def test_fetch_ohlcv_rate_limit_exceeded_sleeps_five():
     slept.assert_called_with(5)
 
 
+def test_fetch_ohlcv_request_timeout_once_then_ok(capsys):
+    """RequestTimeout ×1 + успех → данные, 1 sleep ровно 2.0, без backoff 100410."""
+    ex = MagicMock()
+    ex.fetch_ohlcv.side_effect = [
+        ccxt.RequestTimeout("bingx GET klines timeout"),
+        _OHLCV_OK,
+    ]
+    with patch("bingx_scanner.rate_limit_sleep"), patch(
+        "bingx_scanner.time.sleep"
+    ) as slept:
+        out = bs._fetch_ohlcv_with_retry(ex, "NCSKXLP2USD/USDT:USDT", "1h")
+    assert out == _OHLCV_OK
+    assert ex.fetch_ohlcv.call_count == 2
+    slept.assert_called_once_with(2)
+    out_log = capsys.readouterr().out
+    assert (
+        "[info] request timeout retry 1/1 sleep 2s: NCSKXLP2USD/USDT:USDT 1h"
+        in out_log
+    )
+    assert "[info] rate limit retry" not in out_log
+
+
+def test_fetch_ohlcv_request_timeout_twice_raises(capsys):
+    """RequestTimeout ×2 → raise, 2 fetch, 1 sleep 2s, без backoff."""
+    ex = MagicMock()
+    err = ccxt.RequestTimeout("bingx GET klines timeout")
+    ex.fetch_ohlcv.side_effect = [err, err]
+    with patch("bingx_scanner.rate_limit_sleep"), patch(
+        "bingx_scanner.time.sleep"
+    ) as slept:
+        with pytest.raises(ccxt.RequestTimeout):
+            bs._fetch_ohlcv_with_retry(ex, "NCSKXLP2USD/USDT:USDT", "1h")
+    assert ex.fetch_ohlcv.call_count == 2
+    slept.assert_called_once_with(2)
+    out_log = capsys.readouterr().out
+    assert (
+        "[info] request timeout retry 1/1 sleep 2s: NCSKXLP2USD/USDT:USDT 1h"
+        in out_log
+    )
+    assert "[info] rate limit retry" not in out_log
+
+
 def test_fetch_ohlcv_ddos_protection_sleeps_five():
     ex = MagicMock()
     ex.fetch_ohlcv.side_effect = [

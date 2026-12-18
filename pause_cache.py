@@ -19,9 +19,6 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 PAUSE_CACHE_PATH = DATA_DIR / "pause_cache.json"
 
-_FALLBACK_TTL_MS = 30 * 60 * 1000  # 30 мин, если parse не нашёл ms_end
-
-
 def _env_int(name: str, default: int) -> int:
     raw = os.getenv(name)
     if raw is None or str(raw).strip() == "":
@@ -35,6 +32,10 @@ def _env_int(name: str, default: int) -> int:
 # Минуты из .env → мс (не хардкодить margin в is_paused)
 PAUSE_SAFETY_MARGIN_MIN = max(0, _env_int("PAUSE_SAFETY_MARGIN_MIN", 5))
 SAFETY_MARGIN_MS = PAUSE_SAFETY_MARGIN_MIN * 60 * 1000
+
+# parse failed (109415 без расписания): fallback TTL, дефолт 60 мин
+PAUSE_PARSE_FAILED_FALLBACK_MIN = max(1, _env_int("PAUSE_PARSE_FAILED_FALLBACK_MIN", 60))
+_FALLBACK_TTL_MS = PAUSE_PARSE_FAILED_FALLBACK_MIN * 60 * 1000
 
 _lock = threading.Lock()
 
@@ -174,7 +175,7 @@ def set_paused(
 ) -> int:
     """
     Пишет symbol → pause_until_ms в кэш.
-    Если pause_until_ms is None → fallback now + 30 мин.
+    Если pause_until_ms is None → fallback now + PAUSE_PARSE_FAILED_FALLBACK_MIN.
     body — сырое тело 109415, логируется только при parse failed (первые 200 символов).
     CSV не чистим (здесь только JSON).
     Возвращает записанный pause_until_ms.
@@ -186,7 +187,7 @@ def set_paused(
         if log:
             snippet = "" if body is None else str(body)[:200]
             print(
-                f"[pause] {sym}: parse failed, fallback 30m | body: {snippet}"
+                f"[pause] {sym}: parse failed, fallback {PAUSE_PARSE_FAILED_FALLBACK_MIN}m | body: {snippet}"
             )
     else:
         until = int(pause_until_ms)

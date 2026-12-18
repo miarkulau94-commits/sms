@@ -260,6 +260,7 @@ def _fetch_ohlcv_with_retry(
 ) -> list | None:
     """OHLCV с retry. 100410 → backoff 2→4→8 + jitter, 3 повтора; pause → MarketPausedError."""
     too_many_retries = 0
+    timeout_retried = False
     while True:
         try:
             batch = exchange.fetch_ohlcv(symbol, timeframe, since=since, limit=limit)
@@ -268,6 +269,17 @@ def _fetch_ohlcv_with_retry(
         except (ccxt.RateLimitExceeded, ccxt.DDoSProtection) as exc:
             print(f"[rate limit] {symbol} {timeframe}: {exc}; пауза 5 сек, повтор...")
             time.sleep(5)
+        except ccxt.RequestTimeout:
+            # RequestTimeout → NetworkError → OperationFailed; не 100410, без backoff
+            if timeout_retried:
+                raise
+            timeout_retried = True
+            print(
+                f"[info] request timeout retry 1/1 sleep 2s: "
+                f"{symbol} {timeframe}"
+            )
+            time.sleep(2)
+            continue
         except (ccxt.ExchangeError, ccxt.OperationFailed) as exc:
             # BingX 100410 в ccxt 4.x → OperationFailed, не ExchangeError
             if _is_pause_error(exc):

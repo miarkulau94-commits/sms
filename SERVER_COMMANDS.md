@@ -52,6 +52,8 @@ systemctl is-active sms-bot
 journalctl -u sms-bot -f
 # 100410 (ccxt OperationFailed): ждать [info] rate limit retry N/3 sleep X.XXs; [warn] after 3 retries — редко
 # после фикса 85e27b6 сырой 100410 / [debug] / пачки OperationFailed в update_data не должны идти
+# RequestTimeout: [info] request timeout retry 1/1 sleep 2s: <symbol> <tf>; второй timeout → [skip] неполные данные
+# parse failed 109415: fallback 60m (PAUSE_PARSE_FAILED_FALLBACK_MIN, дефолт 60)
 
 # последние 100 строк
 journalctl -u sms-bot -n 100 --no-pager

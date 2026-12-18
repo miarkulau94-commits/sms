@@ -183,7 +183,7 @@ pytest -q
 
 | Область | Файл(ы) тестов |
 |---------|----------------|
-| API / CSV / ретраи / 100410 backoff | `test_helpers.py`, `test_data_io.py` |
+| API / CSV / ретраи / 100410 backoff / RequestTimeout | `test_helpers.py`, `test_data_io.py` |
 | Пивоты / тренд | `test_pivots_trend.py` |
 | SMS / OTE / Breakout | `test_signals.py` |
 | Telegram-алерты (ТФ, deviation в тексте) | `test_telegram.py` |
@@ -259,9 +259,9 @@ requirements.txt
 - **CSV при 109415 не чистятся** (нет `[clean]`).  
 - Guard перед `download_initial_data` / `update_data`: `[skip] pause cache (до HH:MM UTC)` — без сети.  
 - Инвалидация: `now >= pause_until - PAUSE_SAFETY_MARGIN_MIN` (дефолт **5** минут) → снова fetch; при новом 109415 кэш обновляется.  
-- Если в теле нет расписания → **fallback 30 мин**, лог `[pause] … parse failed, fallback 30m | body: <200 chars>`.  
-- `/status`: `Pause cache: N монет, ближайшее открытие через Xч Yм` (или `Pause cache: 0`).  
-- Env: `PAUSE_SAFETY_MARGIN_MIN=5` (минуты до `pause_until`). Файл кэша **не в git**.
+- Если в теле нет расписания → **fallback 60 мин** (`PAUSE_PARSE_FAILED_FALLBACK_MIN`, дефолт **60**), лог `[pause] … parse failed, fallback 60m | body: <200 chars>`.  
+- `/status`: `Pause cache: N монет, ближайшее открытие через Xч Yм` (или `Pause cache: 0`). `/status` от длины fallback не зависит.  
+- Env: `PAUSE_SAFETY_MARGIN_MIN=5` (минуты до `pause_until`); `PAUSE_PARSE_FAILED_FALLBACK_MIN=60`. Файл кэша **не в git**.
 
 ## Антиспам (alert_memory.json)
 
@@ -280,6 +280,7 @@ requirements.txt
 - Финал: `[warn] rate limit retry failed after 3 retries: <symbol> <tf>` → `None` → `[skip] неполные данные (CSV сохранены)`.  
 - `100410` больше не пробрасывается из retry в `update_data`; `[ошибка] update_data(...): {type}: {exc}` остаётся для прочих исключений.  
 - `RateLimitExceeded` / `DDoSProtection` ловятся **раньше** (`OperationFailed` — их родитель) → `sleep(5)` как раньше.  
+- `RequestTimeout` (сеть, не `100410`): **1** повтор через фиксированные **2 с**, без jitter и без backoff 2→4→8. Лог: `[info] request timeout retry 1/1 sleep 2s: <symbol> <tf>`. Второй timeout → `raise` → `[ошибка] update_data(...): RequestTimeout` → `[skip] неполные данные (CSV сохранены)`. `except ccxt.RequestTimeout` стоит **раньше** `ExchangeError`/`OperationFailed`.  
 - `109429` — старый путь (`_retry_sleep_seconds`); новый backoff не применяется.  
 - Wick 5m (`check_wick_volume`): `100410` → `n/a`; новый backoff не применяется.  
 - Circuit breaker **не** добавляли — отдельная задача, если RPS 4 + backoff не хватит.  
@@ -290,7 +291,7 @@ requirements.txt
 - не чаще 1 алерта на монету за `ANTISPAM_HOURS` (см. выше)  
 - фильтр свежести Entry: тикер vs `sig['entry']` (`MAX_ENTRY_DEVIATION` / `/deviation`)  
 - `only_last` — без повторных алертов 4h/1d на каждом часовом цикле  
-- rate limit / `100410` — см. раздел выше  
+- rate limit / `100410` / `RequestTimeout` (1×2 с) — см. раздел выше  
 - CSV 4h/1d: если файл свежий (<4ч / <24ч) — без fetch (кэш)  
 - `109415` → pause-кэш по `pause_until` (см. выше); CSV **не** чистим  
 - пауза из Telegram не убивает процесс; mid-scan тоже останавливает алерты  

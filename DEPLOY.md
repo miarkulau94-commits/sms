@@ -328,6 +328,7 @@ systemctl status sms-bot --no-pager
 3. `/status` — ТФ, **тип алертов**, CSV, **каденс**, pivots, deviation, Pause cache, Alert memory, до скана (RPS в `/status` не показывается).  
    После pull: `grep -E '^GLOBAL_RPS_LIMIT=' /root/sms/.env` — должно быть `4` или ключ отсутствует (дефолт 4). Если `=5` — поставить `=4` и `systemctl restart sms-bot`.  
    В `journalctl -u sms-bot -f`: при `100410` должно быть `[info] rate limit retry N/3 sleep X.XXs` (ccxt бросает `OperationFailed`). `[warn] rate limit retry failed after 3 retries` — редко. `[ошибка] update_data(...): OperationFailed: ...100410` после фикса не должен идти пачками. На деплое `85e27b6` backoff стартовал сразу (`1/3 sleep 2.44s`, `2/3 sleep 4.10s`).  
+   `RequestTimeout`: один повтор `[info] request timeout retry 1/1 sleep 2s: <symbol> <tf>`; второй timeout → `[skip] неполные данные`. Parse failed 109415: `fallback 60m` (`PAUSE_PARSE_FAILED_FALLBACK_MIN`, дефолт 60; ключ в `.env` не обязателен).  
    `/status` сверять с `data/bot_settings.json`. Live 2026-12-18: поиск `1h+4h+1d`, deviation `0.5%` — это текущие settings, не дефолт репо.
 4. `/alerts_sniper` (или `/alerts`) — что слать; `/mode_1h4h` — где искать.  
 5. `/pivots` — дефолт 10/1; `/deviation` — дефолт 1%.  

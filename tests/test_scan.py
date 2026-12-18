@@ -69,6 +69,11 @@ def test_scan_pause_writes_cache_no_csv_delete(monkeypatch, tmp_path, capsys):
     path = tmp_path / "pause_cache.json"
     monkeypatch.setattr(pc, "PAUSE_CACHE_PATH", path)
     until = 1797619499000
+    # Фикстура 2026-12-18 18:44 UTC уже в прошлом: второй scan иначе prune + fetch.
+    frozen_now = until - 10 * 60 * 1000
+    monkeypatch.setattr(
+        pc, "_now_ms", lambda now_ms=None: frozen_now if now_ms is None else int(now_ms)
+    )
     msg = (
         "Z/USDT:USDT 1h: bingx "
         '{"code":109415,"msg":"Z-USDT is currently paused for trading. '
@@ -103,8 +108,8 @@ def test_scan_pause_writes_cache_no_csv_delete(monkeypatch, tmp_path, capsys):
     upd2.assert_not_called()
 
 
-def test_scan_pause_parse_failed_fallback_30m(monkeypatch, tmp_path, capsys):
-    """parse failed → fallback now+30m, CSV не удалены."""
+def test_scan_pause_parse_failed_fallback_60m(monkeypatch, tmp_path, capsys):
+    """parse failed → fallback now+60m, CSV не удалены."""
     path = tmp_path / "pause_cache.json"
     monkeypatch.setattr(pc, "PAUSE_CACHE_PATH", path)
     now = 1_700_000_000_000
@@ -122,9 +127,9 @@ def test_scan_pause_parse_failed_fallback_30m(monkeypatch, tmp_path, capsys):
 
     clean.assert_not_called()
     got = pc.load_pause_cache(path)["W/USDT:USDT"]
-    assert got == now + 30 * 60 * 1000
+    assert got == now + 60 * 60 * 1000
     out = capsys.readouterr().out
-    assert "parse failed, fallback 30m" in out
+    assert "parse failed, fallback 60m" in out
     assert "body:" in out
     assert "is pause 109415 without schedule" in out
 

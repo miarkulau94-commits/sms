@@ -199,3 +199,55 @@ def test_update_data_error_log_includes_exception_type(tmp_path, monkeypatch, ca
     log = capsys.readouterr().out
     assert "[ошибка] update_data(BTC/USDT:USDT, 1h): NetworkError:" in log
     assert "[debug]" not in log
+
+
+def test_update_data_request_timeout_twice_returns_none(
+    tmp_path, monkeypatch, capsys
+):
+    """2× RequestTimeout через update_data → None и лог RequestTimeout."""
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    path = tmp_path / "BTC_USDT_USDT_1h.csv"
+    base_ts = pd.Timestamp("2024-01-01", tz="UTC")
+    df0 = pd.DataFrame(
+        {
+            "timestamp": [base_ts, base_ts + pd.Timedelta(hours=1)],
+            "open": [1.0, 1.1],
+            "high": [1.2, 1.3],
+            "low": [0.9, 1.0],
+            "close": [1.1, 1.2],
+            "volume": [10.0, 11.0],
+        }
+    )
+    df0.to_csv(path, index=False)
+    last_ms = int((base_ts + pd.Timedelta(hours=1)).timestamp() * 1000)
+    tf_ms = bs.TIMEFRAME_MS["1h"]
+    ex = MagicMock()
+    ex.milliseconds.return_value = last_ms + tf_ms + 10
+    ex.fetch_ohlcv.side_effect = ccxt.RequestTimeout(
+        "bingx GET https://open-api.bingx.com/openApi/swap/v3/quote/klines timeout"
+    )
+    with patch("bingx_scanner.rate_limit_sleep"), patch("bingx_scanner.time.sleep"):
+        out = bs.update_data("BTC/USDT:USDT", timeframe="1h", exchange=ex)
+    assert out is None
+    assert ex.fetch_ohlcv.call_count == 2
+    log = capsys.readouterr().out
+    assert "[info] request timeout retry 1/1 sleep 2s: BTC/USDT:USDT 1h" in log
+    assert "[ошибка] update_data(BTC/USDT:USDT, 1h): RequestTimeout:" in log
+    assert "[info] rate limit retry" not in log
+
+    import pause_cache as pc
+
+    monkeypatch.setattr(pc, "PAUSE_CACHE_PATH", tmp_path / "pause_cache.json")
+    with patch(
+        "bingx_scanner.get_all_usdt_futures", return_value=["BTC/USDT:USDT"]
+    ), patch("bingx_scanner.update_data", return_value=None), patch(
+        "bingx_scanner.rate_limit_sleep"
+    ), patch("bingx_scanner.load_bot_settings", return_value={
+        "paused": False,
+        "signal_tfs": ["1h"],
+        "pivot_left": 10,
+        "pivot_right": 1,
+    }):
+        bs.scan_all_markets(ex)
+    skip_log = capsys.readouterr().out
+    assert "[skip] неполные данные (CSV сохранены): BTC/USDT:USDT" in skip_log

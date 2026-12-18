@@ -95,10 +95,10 @@ def test_set_paused_with_until_and_fallback(tmp_path, capsys):
     got2 = pc.set_paused(
         "X/USDT:USDT", pause_until_ms=None, now_ms=now, body=body, path=path
     )
-    assert got2 == now + 30 * 60 * 1000
+    assert got2 == now + 60 * 60 * 1000
     assert pc.load_pause_cache(path)["X/USDT:USDT"] == got2
     out2 = capsys.readouterr().out
-    assert "parse failed, fallback 30m" in out2
+    assert "parse failed, fallback 60m" in out2
     assert "body:" in out2
     assert body[:200] in out2
     assert "TAIL_SHOULD_NOT_LOG" not in out2
