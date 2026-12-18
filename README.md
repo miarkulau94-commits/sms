@@ -77,6 +77,8 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 }
 ```
 
+Пример выше — дефолты репозитория. Live-настройки на VPS могут отличаться (например, 1h+4h+1d, deviation 0.5% — см. DEPLOY.md / SERVER_COMMANDS.md, чеклист после деплоя).
+
 ## Цикл работы
 
 1. Фоновый long-poll Telegram (меню / подтверждения).  
@@ -279,7 +281,7 @@ requirements.txt
 - Лог каждого повтора: `[info] rate limit retry N/3 sleep X.XXs` (фактическое время с jitter, 2 знака).  
 - Финал: `[warn] rate limit retry failed after 3 retries: <symbol> <tf>` → `None` → `[skip] неполные данные (CSV сохранены)`.  
 - `100410` больше не пробрасывается из retry в `update_data`; `[ошибка] update_data(...): {type}: {exc}` остаётся для прочих исключений.  
-- `RateLimitExceeded` / `DDoSProtection` ловятся **раньше** (`OperationFailed` — их родитель) → `sleep(5)` как раньше.  
+- `RateLimitExceeded` / `DDoSProtection` ловятся **раньше** `except (ccxt.ExchangeError, ccxt.OperationFailed)` → `sleep(5)` как раньше.  
 - `RequestTimeout` (сеть, не `100410`): **1** повтор через фиксированные **2 с**, без jitter и без backoff 2→4→8. Лог: `[info] request timeout retry 1/1 sleep 2s: <symbol> <tf>`. Второй timeout → `raise` → `[ошибка] update_data(...): RequestTimeout` → `[skip] неполные данные (CSV сохранены)`. `except ccxt.RequestTimeout` стоит **раньше** `ExchangeError`/`OperationFailed`.  
 - `109429` — старый путь (`_retry_sleep_seconds`); новый backoff не применяется.  
 - Wick 5m (`check_wick_volume`): `100410` → `n/a`; новый backoff не применяется.  
