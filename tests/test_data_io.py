@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import ccxt
 import pandas as pd
 import pytest
 
@@ -168,3 +169,43 @@ def test_update_data_4h_uses_fresh_csv_cache(tmp_path, monkeypatch):
     assert out is not None
     assert len(out) == 2
     fetch.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "exc_cls, type_name",
+    [
+        (ccxt.OperationFailed, "OperationFailed"),  # BingX 100410 в ccxt
+        (ccxt.NetworkError, "NetworkError"),
+    ],
+)
+def test_update_data_error_log_includes_exception_type(
+    tmp_path, monkeypatch, capsys, exc_cls, type_name
+):
+    """Диагностика: [ошибка] update_data содержит type(exc).__name__."""
+    monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
+    path = tmp_path / "BTC_USDT_USDT_1h.csv"
+    base_ts = pd.Timestamp("2024-01-01", tz="UTC")
+    df0 = pd.DataFrame(
+        {
+            "timestamp": [base_ts, base_ts + pd.Timedelta(hours=1)],
+            "open": [1.0, 1.1],
+            "high": [1.2, 1.3],
+            "low": [0.9, 1.0],
+            "close": [1.1, 1.2],
+            "volume": [10.0, 11.0],
+        }
+    )
+    df0.to_csv(path, index=False)
+    last_ms = int((base_ts + pd.Timedelta(hours=1)).timestamp() * 1000)
+    tf_ms = bs.TIMEFRAME_MS["1h"]
+    ex = MagicMock()
+    ex.milliseconds.return_value = last_ms + tf_ms + 10
+    ex.fetch_ohlcv.side_effect = exc_cls(
+        'bingx {"code":100410,"msg":"Too many requests"}'
+    )
+    with patch("bingx_scanner.rate_limit_sleep"):
+        out = bs.update_data("BTC/USDT:USDT", timeframe="1h", exchange=ex)
+    assert out is None
+    log = capsys.readouterr().out
+    assert f"[ошибка] update_data(BTC/USDT:USDT, 1h): {type_name}:" in log
+    assert f"[debug] _fetch_ohlcv_with_retry(BTC/USDT:USDT 1h): {type_name}:" in log

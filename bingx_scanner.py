@@ -295,6 +295,12 @@ def _fetch_ohlcv_with_retry(
                 time.sleep(wait)
                 continue
             raise
+        except Exception as exc:
+            print(
+                f"[debug] _fetch_ohlcv_with_retry({symbol} {timeframe}): "
+                f"{type(exc).__name__}: {exc}"
+            )
+            raise
 
 def _symbol_to_filename(symbol: str, timeframe: str) -> str:
     """BTC/USDT:USDT + 1h -> BTC_USDT_USDT_1h.csv"""
@@ -520,7 +526,10 @@ def update_data(
     except Exception as exc:
         if _is_pause_error(exc):
             raise MarketPausedError(f"{symbol} {timeframe}: {exc}") from exc
-        print(f"[ошибка] update_data({symbol}, {timeframe}): {exc}")
+        print(
+            f"[ошибка] update_data({symbol}, {timeframe}): "
+            f"{type(exc).__name__}: {exc}"
+        )
         return None
 
 
