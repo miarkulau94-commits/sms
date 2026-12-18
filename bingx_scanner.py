@@ -268,7 +268,8 @@ def _fetch_ohlcv_with_retry(
         except (ccxt.RateLimitExceeded, ccxt.DDoSProtection) as exc:
             print(f"[rate limit] {symbol} {timeframe}: {exc}; пауза 5 сек, повтор...")
             time.sleep(5)
-        except ccxt.ExchangeError as exc:
+        except (ccxt.ExchangeError, ccxt.OperationFailed) as exc:
+            # BingX 100410 в ccxt 4.x → OperationFailed, не ExchangeError
             if _is_pause_error(exc):
                 raise MarketPausedError(f"{symbol} {timeframe}: {exc}") from exc
             if _is_too_many_requests_error(exc):
@@ -294,12 +295,6 @@ def _fetch_ohlcv_with_retry(
                 )
                 time.sleep(wait)
                 continue
-            raise
-        except Exception as exc:
-            print(
-                f"[debug] _fetch_ohlcv_with_retry({symbol} {timeframe}): "
-                f"{type(exc).__name__}: {exc}"
-            )
             raise
 
 def _symbol_to_filename(symbol: str, timeframe: str) -> str:

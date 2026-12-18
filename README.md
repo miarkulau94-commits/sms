@@ -274,10 +274,12 @@ requirements.txt
 ## Rate limit (100410)
 
 - `GLOBAL_RPS_LIMIT=4` (пауза ~0.25 с = `1/RPS`), дефолт в `.env`.  
+- BingX `100410` в ccxt 4.x приходит как `OperationFailed` (не `ExchangeError`); `_fetch_ohlcv_with_retry` ловит оба: `except (ccxt.ExchangeError, ccxt.OperationFailed)`.  
 - `100410` / Too many requests: backoff **2→4→8 с** + jitter `random.uniform(0, 1)`, **3 повтора** (1 исходный запрос + 3 повтора = 4 вызова `fetch_ohlcv`, 3 sleep).  
 - Лог каждого повтора: `[info] rate limit retry N/3 sleep X.XXs` (фактическое время с jitter, 2 знака).  
 - Финал: `[warn] rate limit retry failed after 3 retries: <symbol> <tf>` → `None` → `[skip] неполные данные (CSV сохранены)`.  
-- `RateLimitExceeded` / `DDoSProtection` → `sleep(5)` как раньше.  
+- `100410` больше не пробрасывается из retry в `update_data`; `[ошибка] update_data(...): {type}: {exc}` остаётся для прочих исключений.  
+- `RateLimitExceeded` / `DDoSProtection` ловятся **раньше** (`OperationFailed` — их родитель) → `sleep(5)` как раньше.  
 - `109429` — старый путь (`_retry_sleep_seconds`); новый backoff не применяется.  
 - Wick 5m (`check_wick_volume`): `100410` → `n/a`; новый backoff не применяется.  
 - Circuit breaker **не** добавляли — отдельная задача, если RPS 4 + backoff не хватит.

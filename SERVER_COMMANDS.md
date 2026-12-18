@@ -50,6 +50,7 @@ systemctl is-active sms-bot
 ```bash
 # лог в реальном времени (выход: Ctrl+C)
 journalctl -u sms-bot -f
+# 100410: ждать [info] rate limit retry N/3 sleep X.XXs; [warn] after 3 retries — редко
 
 # последние 100 строк
 journalctl -u sms-bot -n 100 --no-pager

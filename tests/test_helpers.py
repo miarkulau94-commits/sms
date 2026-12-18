@@ -14,6 +14,9 @@ import bingx_scanner as bs
 
 _OHLCV_OK = [[1, 1, 1, 1, 1, 1]]
 _ERR_100410 = ccxt.ExchangeError("100410 Too many requests")
+_ERR_100410_OP = ccxt.OperationFailed(
+    'bingx {"code":100410,"msg":"Too many requests, please retry later"}'
+)
 
 
 def test_rate_limit_sleep():
@@ -154,6 +157,38 @@ def test_fetch_ohlcv_100410_four_times_returns_none(capsys):
     assert "[warn] rate limit retry failed after 3 retries: ETH/USDT:USDT 4h" in out_log
     assert "повтор 1/1" not in out_log
     assert "пауза 2 сек" not in out_log
+
+
+def test_fetch_ohlcv_100410_operation_failed_backoff(capsys):
+    """VPS: BingX 100410 приходит как OperationFailed → тот же backoff 2→4→8."""
+    assert bs._is_too_many_requests_error(_ERR_100410_OP) is True
+    ex = MagicMock()
+    ex.fetch_ohlcv.side_effect = [
+        _ERR_100410_OP,
+        _ERR_100410_OP,
+        _ERR_100410_OP,
+        _ERR_100410_OP,
+    ]
+    with patch("bingx_scanner.rate_limit_sleep"), patch(
+        "bingx_scanner.time.sleep"
+    ) as slept:
+        out = bs._fetch_ohlcv_with_retry(ex, "ATOM/USDT:USDT", "1h")
+    assert out is None
+    assert ex.fetch_ohlcv.call_count == 4
+    assert slept.call_count == 3
+    s1, s2, s3 = (c[0][0] for c in slept.call_args_list)
+    assert 2.0 <= s1 <= 3.0
+    assert 4.0 <= s2 <= 5.0
+    assert 8.0 <= s3 <= 9.0
+    out_log = capsys.readouterr().out
+    assert "[info] rate limit retry 1/3 sleep " in out_log
+    assert "[info] rate limit retry 2/3 sleep " in out_log
+    assert "[info] rate limit retry 3/3 sleep " in out_log
+    assert (
+        "[warn] rate limit retry failed after 3 retries: ATOM/USDT:USDT 1h"
+        in out_log
+    )
+    assert "[debug]" not in out_log
 
 
 def test_fetch_ohlcv_100410_jitter_uses_uniform(monkeypatch):

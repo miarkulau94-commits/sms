@@ -171,17 +171,8 @@ def test_update_data_4h_uses_fresh_csv_cache(tmp_path, monkeypatch):
     fetch.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "exc_cls, type_name",
-    [
-        (ccxt.OperationFailed, "OperationFailed"),  # BingX 100410 в ccxt
-        (ccxt.NetworkError, "NetworkError"),
-    ],
-)
-def test_update_data_error_log_includes_exception_type(
-    tmp_path, monkeypatch, capsys, exc_cls, type_name
-):
-    """Диагностика: [ошибка] update_data содержит type(exc).__name__."""
+def test_update_data_error_log_includes_exception_type(tmp_path, monkeypatch, capsys):
+    """Не-100410 ошибка: [ошибка] update_data содержит type(exc).__name__."""
     monkeypatch.setattr(bs, "DATA_DIR", tmp_path)
     path = tmp_path / "BTC_USDT_USDT_1h.csv"
     base_ts = pd.Timestamp("2024-01-01", tz="UTC")
@@ -200,12 +191,11 @@ def test_update_data_error_log_includes_exception_type(
     tf_ms = bs.TIMEFRAME_MS["1h"]
     ex = MagicMock()
     ex.milliseconds.return_value = last_ms + tf_ms + 10
-    ex.fetch_ohlcv.side_effect = exc_cls(
-        'bingx {"code":100410,"msg":"Too many requests"}'
-    )
+    # NetworkError без 100410: ловится OperationFailed-веткой и пробрасывается
+    ex.fetch_ohlcv.side_effect = ccxt.NetworkError("connection reset")
     with patch("bingx_scanner.rate_limit_sleep"):
         out = bs.update_data("BTC/USDT:USDT", timeframe="1h", exchange=ex)
     assert out is None
     log = capsys.readouterr().out
-    assert f"[ошибка] update_data(BTC/USDT:USDT, 1h): {type_name}:" in log
-    assert f"[debug] _fetch_ohlcv_with_retry(BTC/USDT:USDT 1h): {type_name}:" in log
+    assert "[ошибка] update_data(BTC/USDT:USDT, 1h): NetworkError:" in log
+    assert "[debug]" not in log
