@@ -22,6 +22,35 @@ def _silence_tp_barriers_outside_dedicated_tests(monkeypatch, request):
     monkeypatch.setattr(bs, "find_tp_barrier", lambda *a, **k: None)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_alert_memory(tmp_path, monkeypatch, request):
+    """Скан-тесты не пишут в data/alert_memory.json; RAM антиспама пустой."""
+    mod = getattr(request, "module", None)
+    name = getattr(mod, "__name__", "") or ""
+    if name.endswith("test_alert_memory"):
+        yield
+        return
+    import alert_memory as am
+
+    path = tmp_path / "alert_memory.json"
+    monkeypatch.setattr(am, "ALERT_MEMORY_PATH", path)
+    am.reset_alert_memory_for_tests()
+    am.load_alert_memory(path)
+    yield
+    am.reset_alert_memory_for_tests()
+
+
+def reset_isolated_alert_memory() -> None:
+    """Сброс антиспама между повторными scan в одном тесте."""
+    import alert_memory as am
+
+    path = am.ALERT_MEMORY_PATH
+    am.reset_alert_memory_for_tests()
+    if path.exists():
+        path.unlink()
+    am.load_alert_memory(path)
+
+
 def make_ohlcv(
     n: int = 80,
     start_price: float = 100.0,

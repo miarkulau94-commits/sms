@@ -13,6 +13,7 @@ import ccxt
 import pandas as pd
 import pytest
 
+import alert_memory as am
 import bingx_scanner as bs
 import send_history
 import test_history
@@ -378,7 +379,6 @@ def test_update_data_no_new_rows_returns_existing(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_scan_sends_breakout(monkeypatch):
-    monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -412,11 +412,10 @@ def test_scan_sends_breakout(monkeypatch):
         bs.scan_all_markets(MagicMock())
     send.assert_called_once()
     assert send.call_args[0][0]["signal_type"] == "Breakout"
-    assert "ETH/USDT:USDT" in bs.last_signal_time
+    assert am.can_send_alert("ETH/USDT:USDT") is False
 
 
 def test_scan_handles_rate_limit_and_continues(monkeypatch):
-    monkeypatch.setattr(bs, "last_signal_time", {})
     calls = {"n": 0}
 
     def upd(*_a, **_k):

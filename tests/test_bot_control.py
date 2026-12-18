@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+import alert_memory as am
 import bingx_scanner as bs
 from tests.conftest import make_ohlcv
 
@@ -567,6 +568,7 @@ def test_status_and_help_text(monkeypatch):
     assert "TP-барьеры" in st
     assert "Day Open barrier:" in st
     assert "Pause cache:" in st
+    assert "Alert memory:" in st
 
     assert "Риск/прибыль" in st or "RR" in st
 
@@ -1102,7 +1104,6 @@ def test_scan_skips_when_paused(monkeypatch):
 
 
 def test_scan_skips_when_entry_deviation_too_large(monkeypatch):
-    monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1137,12 +1138,11 @@ def test_scan_skips_when_entry_deviation_too_large(monkeypatch):
     ) as send, patch("bingx_scanner.rate_limit_sleep"):
         bs.scan_all_markets(MagicMock())
     send.assert_not_called()
-    assert "BTC/USDT:USDT" not in bs.last_signal_time
+    assert am.can_send_alert("BTC/USDT:USDT") is True
 
 
 def test_scan_stops_alert_when_paused_before_send(monkeypatch):
     """Пауза mid-scan должна блокировать отправку алерта."""
-    monkeypatch.setattr(bs, "last_signal_time", {})
     state = {
         "paused": False,
         "signal_tfs": ["4h"],
@@ -1187,7 +1187,6 @@ def test_scan_stops_alert_when_paused_before_send(monkeypatch):
 
 
 def test_scan_skips_when_ticker_fails(monkeypatch):
-    monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1224,7 +1223,6 @@ def test_scan_skips_when_ticker_fails(monkeypatch):
 
 
 def test_scan_sends_when_price_near_entry(monkeypatch):
-    monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1258,11 +1256,10 @@ def test_scan_sends_when_price_near_entry(monkeypatch):
     ) as send, patch("bingx_scanner.rate_limit_sleep"):
         bs.scan_all_markets(MagicMock())
     send.assert_called_once()
-    assert "BTC/USDT:USDT" in bs.last_signal_time
+    assert am.can_send_alert("BTC/USDT:USDT") is False
 
 
 def test_scan_ordinary_filter_skips_sniper(monkeypatch):
-    monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1300,7 +1297,6 @@ def test_scan_ordinary_filter_skips_sniper(monkeypatch):
 
 
 def test_scan_sniper_sms_only_skips_ordinary(monkeypatch):
-    monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1340,7 +1336,6 @@ def test_scan_sniper_sms_only_skips_ordinary(monkeypatch):
 
 
 def test_scan_searches_selected_4h_only(monkeypatch):
-    monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1388,7 +1383,6 @@ def test_scan_searches_selected_4h_only(monkeypatch):
 
 
 def test_scan_uses_custom_pivots(monkeypatch):
-    monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1417,7 +1411,6 @@ def test_scan_uses_custom_pivots(monkeypatch):
 
 
 def test_scan_1h_sniper_false_when_4h_mismatch(monkeypatch):
-    monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1453,7 +1446,6 @@ def test_scan_1h_sniper_false_when_4h_mismatch(monkeypatch):
 
 
 def test_scan_multi_tf_prefers_sniper(monkeypatch):
-    monkeypatch.setattr(bs, "last_signal_time", {})
     monkeypatch.setattr(
         bs,
         "load_bot_settings",
@@ -1515,7 +1507,6 @@ def test_scan_multi_tf_prefers_sniper(monkeypatch):
 
 
 def test_scan_stops_mid_loop_on_pause(monkeypatch):
-    monkeypatch.setattr(bs, "last_signal_time", {})
     state = {"paused": False, "signal_tfs": ["1h"]}
     checks = {"n": 0}
 

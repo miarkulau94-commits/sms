@@ -218,7 +218,7 @@ systemctl status sms-bot --no-pager
 
 | Подсказка | Команда |
 |-----------|---------|
-| 📊 Статус — пауза, ТФ, пивоты, сон | `/status` |
+| 📊 Статус — пауза, ТФ, пивоты, Pause cache, Alert memory, сон | `/status` |
 | ⏸ Пауза сканов | `/pause` |
 | ▶️ Снять паузу | `/resume` |
 | ⏱ Поиск на 1h / 4h / 1d / … | `/mode_*` |
@@ -252,6 +252,7 @@ SMS Wick Volume %: пороги в `.env` / `bot_settings` (`WICK_VOL_MIN=20`, `
 
 ```bash
 cat /root/sms/data/bot_settings.json
+cat /root/sms/data/alert_memory.json   # может отсутствовать до первого алерта
 ```
 
 ---

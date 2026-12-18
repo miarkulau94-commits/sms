@@ -90,13 +90,18 @@ def test_set_paused_with_until_and_fallback(tmp_path, capsys):
     assert "UTC, кэш" in out
 
     now = 1_700_000_000_000
+    prefix = "PARSE_FAIL_HEAD_"
+    body = prefix + ("A" * (200 - len(prefix))) + "TAIL_SHOULD_NOT_LOG"
     got2 = pc.set_paused(
-        "X/USDT:USDT", pause_until_ms=None, now_ms=now, path=path
+        "X/USDT:USDT", pause_until_ms=None, now_ms=now, body=body, path=path
     )
     assert got2 == now + 30 * 60 * 1000
     assert pc.load_pause_cache(path)["X/USDT:USDT"] == got2
     out2 = capsys.readouterr().out
     assert "parse failed, fallback 30m" in out2
+    assert "body:" in out2
+    assert body[:200] in out2
+    assert "TAIL_SHOULD_NOT_LOG" not in out2
 
 
 def test_load_save_roundtrip_and_atomic(tmp_path):

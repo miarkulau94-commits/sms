@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 import bingx_scanner as bs
-from tests.conftest import make_ohlcv
+from tests.conftest import make_ohlcv, reset_isolated_alert_memory
 
 
 def _pivot_df(
@@ -263,7 +263,7 @@ def test_scan_all_markets_wick_volume_branches(monkeypatch, capsys):
     ]
 
     for wick_pct, expect_send, expect_tag, expect_note, expect_line in cases:
-        monkeypatch.setattr(bs, "last_signal_time", {})
+        reset_isolated_alert_memory()
         monkeypatch.setattr(bs, "wick_cache", {})
         monkeypatch.setattr(bs, "load_bot_settings", lambda: dict(base_settings))
 
@@ -307,7 +307,7 @@ def test_scan_all_markets_wick_volume_branches(monkeypatch, capsys):
             assert f"[skip] SMS weak wick: {symbol} (15.0%)" in out
 
     # Breakout: wick не считается, в алерте нет «Объем в тени»
-    monkeypatch.setattr(bs, "last_signal_time", {})
+    reset_isolated_alert_memory()
     monkeypatch.setattr(bs, "wick_cache", {})
     monkeypatch.setattr(
         bs,

@@ -32,7 +32,7 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 
 | Команда в Меню (слева подсказка) | Действие |
 |----------------------------------|----------|
-| 📊 `/status` | пауза, ТФ, пивоты, до след. скана |
+| 📊 `/status` | пауза, ТФ, пивоты, Pause cache, Alert memory, до след. скана |
 | ⏸ `/pause` | стоп сканов (процесс жив) |
 | ▶️ `/resume` | снять паузу |
 | ⏱ `/mode_1h` `/mode_4h` `/mode_1d` | ТФ поиска |
@@ -81,7 +81,7 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 
 1. Фоновый long-poll Telegram (меню / подтверждения).  
 2. Если не на паузе — скан всех USDT swap-пар (CSV 1h+4h+1d).  
-3. По умолчанию только **снайперский SMS** на выбранных ТФ; Pivot L/R; антиспам 1 монета / 24ч.  
+3. По умолчанию только **снайперский SMS** на выбранных ТФ; Pivot L/R; антиспам 1 монета / `ANTISPAM_HOURS` (дефолт 24ч, переживает рестарт).  
 4. Сигнал только с **последней** закрытой свечи ТФ (`only_last`: confirm == last bar).  
 5. Перед алертом: `fetch_ticker.last` vs Entry — если отклонение > лимита, сигнал пропускается.  
 6. **Умный сон** до ближайшей свечи среди выбранных ТФ **+ 60 сек**.  
@@ -199,6 +199,7 @@ pytest -q
 | Wick Volume % (SMS filter + scan branches) | `test_wick_volume.py` |
 | Дневные барьеры TP (`find_tp_barrier`, skip RR) | `test_tp_barriers.py` |
 | Pause cache 109415 | `test_pause_cache.py`, `test_scan.py` |
+| Антиспам `alert_memory.json` | `test_alert_memory.py`, `test_scan.py` |
 
 ## Индикатор TradingView
 
@@ -221,6 +222,7 @@ pytest -q
 ```
 bingx_scanner.py                 # сканер, сигналы, Telegram-меню, сон, настройки
 pause_cache.py                   # 109415 → data/pause_cache.json
+alert_memory.py                  # антиспам → data/alert_memory.json
 тест стратегии/                  # бэктест SMS+Breakout (--tf 1h|4h|1d)
 все мысли/                       # память проекта для AI и документации
 indicators/SMS_Breakout_BingX.pine
@@ -239,7 +241,7 @@ requirements.txt
 
 | Путь / секрет | Почему |
 |---------------|--------|
-| `data/` | CSV свечей + `bot_settings.json` + `pause_cache.json` |
+| `data/` | CSV свечей + `bot_settings.json` + `pause_cache.json` + `alert_memory.json` |
 | `.env` | токены Telegram / секреты |
 | `все мысли/ГРАБЛИ.md` | локальный журнал ошибок AI (в `.gitignore`) |
 | `тест стратегии/backtest_results*` | локальные отчёты бэктеста |
@@ -257,13 +259,21 @@ requirements.txt
 - **CSV при 109415 не чистятся** (нет `[clean]`).  
 - Guard перед `download_initial_data` / `update_data`: `[skip] pause cache (до HH:MM UTC)` — без сети.  
 - Инвалидация: `now >= pause_until - PAUSE_SAFETY_MARGIN_MIN` (дефолт **5** минут) → снова fetch; при новом 109415 кэш обновляется.  
-- Если в теле нет расписания → **fallback 30 мин**, лог `[pause] … parse failed, fallback 30m`.  
+- Если в теле нет расписания → **fallback 30 мин**, лог `[pause] … parse failed, fallback 30m | body: <200 chars>`.  
 - `/status`: `Pause cache: N монет, ближайшее открытие через Xч Yм` (или `Pause cache: 0`).  
 - Env: `PAUSE_SAFETY_MARGIN_MIN=5` (минуты до `pause_until`). Файл кэша **не в git**.
 
+## Антиспам (alert_memory.json)
+
+- **1 алерт / монета / `ANTISPAM_HOURS`** (дефолт **24**); память переживает рестарт процесса.  
+- Состояние: `data/alert_memory.json` (`symbol → last_alert_ts_ms`), **не в git**. При старте `load_alert_memory()` один раз; `mark_alert_sent` — **только после успешной** отправки в Telegram.  
+- Early-skip **до** download (экономия API); повторная проверка перед циклом алертов. Оба skip через `can_send_alert`; лог `[skip] alert anti-spam (был Xч назад)`.  
+- `/status`: строка `Alert memory: N монет` (или `Alert memory: 0`), рядом с Pause cache.  
+- Env: `ANTISPAM_HOURS=24` (часы).
+
 ## Антиспам и устойчивость
 
-- не чаще 1 алерта на монету за 24ч  
+- не чаще 1 алерта на монету за `ANTISPAM_HOURS` (см. выше)  
 - фильтр свежести Entry: тикер vs `sig['entry']` (`MAX_ENTRY_DEVIATION` / `/deviation`)  
 - `only_last` — без повторных алертов 4h/1d на каждом часовом цикле  
 - `GLOBAL_RPS_LIMIT=5` (пауза ~0.2 с между запросами)  

@@ -167,6 +167,7 @@ def set_paused(
     symbol: str,
     pause_until_ms: int | None = None,
     now_ms: int | None = None,
+    body=None,
     *,
     path: Path | None = None,
     log: bool = True,
@@ -174,6 +175,7 @@ def set_paused(
     """
     Пишет symbol → pause_until_ms в кэш.
     Если pause_until_ms is None → fallback now + 30 мин.
+    body — сырое тело 109415, логируется только при parse failed (первые 200 символов).
     CSV не чистим (здесь только JSON).
     Возвращает записанный pause_until_ms.
     """
@@ -182,7 +184,10 @@ def set_paused(
     if pause_until_ms is None:
         until = now + _FALLBACK_TTL_MS
         if log:
-            print(f"[pause] {sym}: parse failed, fallback 30m")
+            snippet = "" if body is None else str(body)[:200]
+            print(
+                f"[pause] {sym}: parse failed, fallback 30m | body: {snippet}"
+            )
     else:
         until = int(pause_until_ms)
         if log:

@@ -17,6 +17,7 @@ import pandas as pd
 import requests
 from dotenv import load_dotenv
 
+import alert_memory as _alert_memory
 import pause_cache as _pause_cache
 
 MSK = ZoneInfo("Europe/Moscow")
@@ -168,8 +169,6 @@ DEFAULT_BOT_SETTINGS: dict = {
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 
-# Время последнего сигнала по монете (unix ts) — не чаще 1 раза за 24ч
-last_signal_time: dict[str, float] = {}
 # Кэш wick volume %: f"{symbol}_{pivot_ts_ms}" → pct | None
 wick_cache: dict[str, float | None] = {}
 
@@ -1951,6 +1950,7 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
 
     # Убрать протухшие pause_until (не в load_pause_cache)
     _pause_cache.prune_expired()
+    _alert_memory.prune_expired()
 
     ex = exchange or _make_exchange()
     symbols = get_all_usdt_futures(ex)
@@ -2026,11 +2026,9 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 f"CSV={', '.join(need_tfs)} | каденс={cadence_tf}"
             )
 
-            if (
-                symbol in last_signal_time
-                and (time.time() - last_signal_time[symbol]) < 24 * 3600
-            ):
-                print(f"[skip] уже был сигнал за 24ч: {symbol}")
+            if not _alert_memory.can_send_alert(symbol):
+                age = _alert_memory.format_antispam_age(symbol)
+                print(f"[skip] alert anti-spam ({age}): {symbol}")
                 rate_limit_sleep()
                 continue
 
@@ -2046,7 +2044,11 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
             except MarketPausedError as exc:
                 until = _pause_cache.parse_pause_until(exc)
                 # set_paused сам логирует; CSV не чистим
-                _pause_cache.set_paused(symbol, pause_until_ms=until)
+                _pause_cache.set_paused(
+                    symbol,
+                    pause_until_ms=until,
+                    body=str(exc)[:200],
+                )
                 rate_limit_sleep()
                 continue
 
@@ -2219,11 +2221,9 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     print("[scan] пауза — алерт не отправляю, выхожу из скана")
                     return
 
-                if (
-                    symbol in last_signal_time
-                    and (time.time() - last_signal_time[symbol]) < 24 * 3600
-                ):
-                    print(f"[skip] уже был сигнал за 24ч: {symbol}")
+                if not _alert_memory.can_send_alert(symbol):
+                    age = _alert_memory.format_antispam_age(symbol)
+                    print(f"[skip] alert anti-spam ({age}): {symbol}")
                     break
 
                 stype = sig.get("signal_type", "")
@@ -2276,7 +2276,7 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 _print_signal(sig)
                 # send_telegram_alert сам ещё раз проверяет паузу
                 if send_telegram_alert(sig):
-                    last_signal_time[symbol] = time.time()
+                    _alert_memory.mark_alert_sent(symbol)
                     rate_limit_sleep()
                     break
                 print(f"[warn] алерт не отправлен: {symbol}")
@@ -2291,7 +2291,10 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
             rate_limit_sleep()
             continue
 
-    print(f"[scan] готово, монет с алертами в памяти: {len(last_signal_time)}")
+    print(
+        f"[scan] готово, монет в alert_memory: "
+        f"{_alert_memory.prune_expired()}"
+    )
 
 
 def _format_msk_time(ts) -> str:
@@ -2783,6 +2786,10 @@ def _settings_status_text() -> str:
         pause_line = _pause_cache.status_pause_cache_line()
     except Exception:
         pause_line = "Pause cache: 0"
+    try:
+        alert_mem_line = _alert_memory.status_alert_memory_line()
+    except Exception:
+        alert_mem_line = "Alert memory: 0"
     return (
         f"<b>Статус бота</b>\n"
         f"Состояние: {state}\n"
@@ -2799,6 +2806,7 @@ def _settings_status_text() -> str:
         f"буфер TP <b>{tp_buf:g}%</b>\n"
         f"Day Open barrier: <b>{day_open_label}</b>\n"
         f"{html.escape(pause_line)}\n"
+        f"{html.escape(alert_mem_line)}\n"
         f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
         f"Wick Volume: min=<b>{wick_min:g}%</b> / "
         f"strong=<b>{wick_strong:g}%</b>\n"
@@ -3638,6 +3646,8 @@ def telegram_control_loop(stop_event: threading.Event | None = None) -> None:
 def run_bot() -> None:
     """Главный цикл: Telegram-контроль + скан + сон по выбранным ТФ."""
     print("=== BingX бот: SMS + Breakout + Telegram-управление ===")
+    # Один раз при старте процесса; повторный вызов load не сбрасывает _state
+    _alert_memory.load_alert_memory()
     settings = load_bot_settings()
     boot_tfs = normalize_signal_tfs(settings["signal_tfs"])
     print(
