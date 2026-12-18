@@ -50,7 +50,8 @@ systemctl is-active sms-bot
 ```bash
 # лог в реальном времени (выход: Ctrl+C)
 journalctl -u sms-bot -f
-# 100410: ждать [info] rate limit retry N/3 sleep X.XXs; [warn] after 3 retries — редко
+# 100410 (ccxt OperationFailed): ждать [info] rate limit retry N/3 sleep X.XXs; [warn] after 3 retries — редко
+# после фикса 85e27b6 сырой 100410 / [debug] / пачки OperationFailed в update_data не должны идти
 
 # последние 100 строк
 journalctl -u sms-bot -n 100 --no-pager

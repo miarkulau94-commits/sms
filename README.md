@@ -282,7 +282,8 @@ requirements.txt
 - `RateLimitExceeded` / `DDoSProtection` ловятся **раньше** (`OperationFailed` — их родитель) → `sleep(5)` как раньше.  
 - `109429` — старый путь (`_retry_sleep_seconds`); новый backoff не применяется.  
 - Wick 5m (`check_wick_volume`): `100410` → `n/a`; новый backoff не применяется.  
-- Circuit breaker **не** добавляли — отдельная задача, если RPS 4 + backoff не хватит.
+- Circuit breaker **не** добавляли — отдельная задача, если RPS 4 + backoff не хватит.  
+- Коммит фикса типа исключения: `85e27b6`. На VPS после restart backoff стартует: `[info] rate limit retry 1/3 sleep …`.
 
 ## Антиспам и устойчивость
 

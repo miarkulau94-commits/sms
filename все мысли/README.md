@@ -24,13 +24,13 @@
 
 | Коммит | Суть |
 |--------|------|
-| (след.) | 100410 = OperationFailed: except ловит его, backoff 2→4→8 реально стартует |
-| (пред.) | 100410: RPS 4 + backoff 2→4→8 с jitter, 3 повтора |
-| (пред.) | антиспам `alert_memory.json` переживает рестарт; parse failed + `body:` |
-| (пред.) | pause-кэш 109415 → `pause_cache.json`, CSV не чистим |
-| (пред.) | Day Open barrier выкл по умолчанию + `/day_open_barrier` |
-| (пред.) | Дневные барьеры TP: `/min_rr` `/tp_buf` `/tp_barriers`, `find_tp_barrier` |
-| (пред.) | RPS=5, retry 100410 (1×/2с), кэш CSV 4h/1d |
+| `85e27b6` | 100410 = OperationFailed: except ловит его, backoff 2→4→8 реально стартует |
+| `0f943d8` | диагностика: в логе `update_data` печатать `type(exc).__name__` |
+| `4da7812` | 100410: RPS 4 + backoff 2→4→8 с jitter, 3 повтора |
+| `6effcb6` | антиспам `alert_memory.json` переживает рестарт |
+| `32c53a5` | pause-кэш 109415 → `pause_cache.json`, CSV не чистим |
+| `1ccd148` | Дневные барьеры TP + Day Open выкл по умолчанию (`/min_rr` `/tp_buf` `/tp_barriers` `/day_open_barrier`) |
+| `320f3f5` | RPS=5, retry 100410 (1×/2с), кэш CSV 4h/1d |
 | `ce8d4bf` | Telegram `/wick_vol` / `/wick` + строка в `/status` |
 | `a244c37` / `9d79cf1` | SMS Wick Volume % + доки/покрытие тестов |
 | `1ad41eb` | локальный `ГРАБЛИ.md` (gitignore), `.cursorrules`, доки |
@@ -46,4 +46,5 @@
 - Каденс: 1h≈час, 4h≈4ч, 1d≈сутки; CSV: 1d→только 1d, 4h→4h+1d, 1h→все три.  
 - SMS Wick: только в `scan_all_markets`; пороги `/wick_vol` (или `.env`); `< min` skip; в алерте «Объем в тени»; Breakout без фильтра.  
 - TP-барьеры: дневные пивоты/EQH·EQL режут TP; Day Open опционально (дефолт выкл); `/tp_barriers` `/day_open_barrier` `/min_rr` `/tp_buf`; низкий RR факт → skip.  
-- VPS: после `git pull` сверяй `/status` и `data/bot_settings.json` (settings не в git).
+- Rate limit: `GLOBAL_RPS_LIMIT=4`; BingX `100410` в ccxt = `OperationFailed` → ловить `ExchangeError` + `OperationFailed`; backoff 2→4→8 + jitter, 3 повтора; в логе `[info] rate limit retry N/3 sleep X.XXs`. `RateLimitExceeded`/`DDoSProtection` ловить раньше (`sleep(5)`).  
+- VPS: после `git pull` сверяй `/status` и `data/bot_settings.json` (settings не в git). На 2026-12-18 после `85e27b6` live: поиск `1h+4h+1d`, deviation `0.5%` (не путать с дефолтом репо `1h+4h` / `1%`).
