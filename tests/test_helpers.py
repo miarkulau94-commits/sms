@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
@@ -11,12 +12,18 @@ import pytest
 
 import bingx_scanner as bs
 
+_OHLCV_OK = [[1, 1, 1, 1, 1, 1]]
+_ERR_100410 = ccxt.ExchangeError("100410 Too many requests")
+
 
 def test_rate_limit_sleep():
     with patch("bingx_scanner.time.sleep") as sleep:
         bs.rate_limit_sleep()
         sleep.assert_called_once()
-        assert abs(sleep.call_args[0][0] - 1.0 / bs.GLOBAL_RPS_LIMIT) < 1e-9
+        expected = 1.0 / bs.GLOBAL_RPS_LIMIT
+        assert abs(sleep.call_args[0][0] - expected) < 1e-9
+        if bs.GLOBAL_RPS_LIMIT == 4:
+            assert abs(sleep.call_args[0][0] - 0.25) < 1e-9
 
 
 def test_make_exchange_returns_bingx():
@@ -88,9 +95,13 @@ def test_retry_sleep_seconds_109429_with_future_ts():
 def test_fetch_ohlcv_success():
     ex = MagicMock()
     ex.fetch_ohlcv.return_value = [[1, 1, 1, 1, 1, 1]]
-    with patch("bingx_scanner.rate_limit_sleep"):
+    with patch("bingx_scanner.rate_limit_sleep") as rls, patch(
+        "bingx_scanner.time.sleep"
+    ) as slept:
         out = bs._fetch_ohlcv_with_retry(ex, "BTC/USDT:USDT", "1h")
     assert out == [[1, 1, 1, 1, 1, 1]]
+    rls.assert_called_once()
+    slept.assert_not_called()
 
 
 def test_fetch_ohlcv_pause_raises():
@@ -100,37 +111,117 @@ def test_fetch_ohlcv_pause_raises():
         bs._fetch_ohlcv_with_retry(ex, "X/USDT:USDT", "1h")
 
 
-def test_fetch_ohlcv_100410_retries_once_then_ok():
+def test_fetch_ohlcv_100410_twice_then_ok():
+    """100410 ×2 + успех → данные, sleep 2 раза (2+jitter, 4+jitter)."""
     ex = MagicMock()
+    ok = [[2, 2, 2, 2, 2, 2]]
     ex.fetch_ohlcv.side_effect = [
         ccxt.ExchangeError('{"code":100410,"msg":"请稍后重试"}'),
-        [[2, 2, 2, 2, 2, 2]],
+        _ERR_100410,
+        ok,
     ]
     with patch("bingx_scanner.rate_limit_sleep"), patch(
         "bingx_scanner.time.sleep"
     ) as slept:
         out = bs._fetch_ohlcv_with_retry(ex, "BTC/USDT:USDT", "1h")
-    assert out == [[2, 2, 2, 2, 2, 2]]
-    assert ex.fetch_ohlcv.call_count == 2
-    slept.assert_called_with(2)
+    assert out == ok
+    assert ex.fetch_ohlcv.call_count == 3
+    assert slept.call_count == 2
+    s1, s2 = (c[0][0] for c in slept.call_args_list)
+    assert 2.0 <= s1 <= 3.0
+    assert 4.0 <= s2 <= 5.0
 
 
-def test_fetch_ohlcv_100410_twice_returns_none(capsys):
+def test_fetch_ohlcv_100410_four_times_returns_none(capsys):
+    """100410 ×4 → None, 3 sleep (2+jitter, 4+jitter, 8+jitter)."""
     ex = MagicMock()
-    ex.fetch_ohlcv.side_effect = [
-        ccxt.ExchangeError("100410 Too many requests"),
-        ccxt.ExchangeError("100410 Too many requests"),
-    ]
-    with patch("bingx_scanner.rate_limit_sleep"), patch("bingx_scanner.time.sleep"):
+    ex.fetch_ohlcv.side_effect = [_ERR_100410, _ERR_100410, _ERR_100410, _ERR_100410]
+    with patch("bingx_scanner.rate_limit_sleep"), patch(
+        "bingx_scanner.time.sleep"
+    ) as slept:
         out = bs._fetch_ohlcv_with_retry(ex, "ETH/USDT:USDT", "4h")
     assert out is None
-    assert ex.fetch_ohlcv.call_count == 2
-    err = capsys.readouterr().out
-    assert "[warn] rate limit retry failed: ETH/USDT:USDT 4h" in err
+    assert ex.fetch_ohlcv.call_count == 4
+    assert slept.call_count == 3
+    s1, s2, s3 = (c[0][0] for c in slept.call_args_list)
+    assert 2.0 <= s1 <= 3.0
+    assert 4.0 <= s2 <= 5.0
+    assert 8.0 <= s3 <= 9.0
+    out_log = capsys.readouterr().out
+    assert "[info] rate limit retry 1/3 sleep " in out_log
+    assert "[info] rate limit retry 2/3 sleep " in out_log
+    assert "[info] rate limit retry 3/3 sleep " in out_log
+    assert "[warn] rate limit retry failed after 3 retries: ETH/USDT:USDT 4h" in out_log
+    assert "повтор 1/1" not in out_log
+    assert "пауза 2 сек" not in out_log
 
 
-def test_global_rps_limit_default_is_five():
-    assert bs.GLOBAL_RPS_LIMIT == 5
+def test_fetch_ohlcv_100410_jitter_uses_uniform(monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr(bs.random, "uniform", lambda a, b: 0.73)
+    ex = MagicMock()
+    ex.fetch_ohlcv.side_effect = [_ERR_100410, _ERR_100410, _ERR_100410, _OHLCV_OK]
+    with patch("bingx_scanner.rate_limit_sleep"), patch(
+        "bingx_scanner.time.sleep", side_effect=lambda s: sleeps.append(s)
+    ):
+        out = bs._fetch_ohlcv_with_retry(ex, "BTC/USDT:USDT", "1h")
+    assert out == _OHLCV_OK
+    assert sleeps == [2.73, 4.73, 8.73]
+
+
+def test_fetch_ohlcv_109429_keeps_old_retry_path(capsys):
+    """109429 — не 100410: старый _retry_sleep_seconds, без backoff 2→4→8."""
+    ex = MagicMock()
+    ex.fetch_ohlcv.side_effect = [
+        ccxt.ExchangeError("109429 over 10 error"),
+        _OHLCV_OK,
+    ]
+    with patch("bingx_scanner.rate_limit_sleep"), patch(
+        "bingx_scanner.time.sleep"
+    ) as slept, patch("bingx_scanner.random.uniform") as uni:
+        out = bs._fetch_ohlcv_with_retry(ex, "BTC/USDT:USDT", "1h")
+    assert out == _OHLCV_OK
+    uni.assert_not_called()
+    slept.assert_called_once_with(60.0)
+    log = capsys.readouterr().out
+    assert "временная ошибка API" in log
+    assert "[info] rate limit retry" not in log
+
+
+def test_fetch_ohlcv_rate_limit_exceeded_sleeps_five():
+    ex = MagicMock()
+    ex.fetch_ohlcv.side_effect = [
+        ccxt.RateLimitExceeded("slow"),
+        _OHLCV_OK,
+    ]
+    with patch("bingx_scanner.rate_limit_sleep"), patch(
+        "bingx_scanner.time.sleep"
+    ) as slept:
+        out = bs._fetch_ohlcv_with_retry(ex, "BTC/USDT:USDT", "1h")
+    assert out == _OHLCV_OK
+    slept.assert_called_with(5)
+
+
+def test_fetch_ohlcv_ddos_protection_sleeps_five():
+    ex = MagicMock()
+    ex.fetch_ohlcv.side_effect = [
+        ccxt.DDoSProtection("ddos"),
+        _OHLCV_OK,
+    ]
+    with patch("bingx_scanner.rate_limit_sleep"), patch(
+        "bingx_scanner.time.sleep"
+    ) as slept:
+        out = bs._fetch_ohlcv_with_retry(ex, "BTC/USDT:USDT", "1h")
+    assert out == _OHLCV_OK
+    slept.assert_called_with(5)
+
+
+def test_global_rps_limit_default_is_four():
+    raw = os.getenv("GLOBAL_RPS_LIMIT")
+    if raw is None or str(raw).strip() == "":
+        assert bs.GLOBAL_RPS_LIMIT == 4
+    else:
+        assert bs.GLOBAL_RPS_LIMIT == max(1, int(str(raw).strip()))
 
 
 def test_symbol_to_filename():

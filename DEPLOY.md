@@ -111,7 +111,7 @@ nano .env
 TELEGRAM_TOKEN=123456:ABC-твой_токен
 TELEGRAM_CHAT_ID=твой_chat_id
 MAX_ENTRY_DEVIATION=0.01
-GLOBAL_RPS_LIMIT=5
+GLOBAL_RPS_LIMIT=4
 # SMS Wick Volume % (опционально; дефолт 20/40)
 WICK_VOL_MIN=20
 WICK_VOL_STRONG=40
@@ -325,7 +325,8 @@ systemctl status sms-bot --no-pager
 
 1. Открой чат с ботом → кнопка **Меню** слева внизу.  
 2. В списке должны быть **наши** пункты с эмодзи (не `/long` `/trap` и т.п. — это чужой/старый список).  
-3. `/status` — ТФ, **тип алертов**, CSV, **каденс**, pivots, deviation, Pause cache, Alert memory, до скана.  
+3. `/status` — ТФ, **тип алертов**, CSV, **каденс**, pivots, deviation, Pause cache, Alert memory, до скана (RPS в `/status` не показывается).  
+   После pull: `grep -E '^GLOBAL_RPS_LIMIT=' /root/sms/.env` — должно быть `4` или ключ отсутствует (дефолт 4). Если `=5` — поставить `=4` и `systemctl restart sms-bot`.  
 4. `/alerts_sniper` (или `/alerts`) — что слать; `/mode_1h4h` — где искать.  
 5. `/pivots` — дефолт 10/1; `/deviation` — дефолт 1%.  
 6. `/pause` / `/resume` — без `systemctl` (пауза mid-scan).  
@@ -353,6 +354,8 @@ ls /root/sms/data | head
 cat /root/sms/data/bot_settings.json
 # антиспам переживает рестарт; файла может не быть до первого алерта
 cat /root/sms/data/alert_memory.json
+# RPS: 4 или ключ не задан
+grep -E '^GLOBAL_RPS_LIMIT=' /root/sms/.env || echo "не задан (будет дефолт 4)"
 ```
 
 ---

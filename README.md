@@ -183,7 +183,7 @@ pytest -q
 
 | Область | Файл(ы) тестов |
 |---------|----------------|
-| API / CSV / ретраи | `test_helpers.py`, `test_data_io.py` |
+| API / CSV / ретраи / 100410 backoff | `test_helpers.py`, `test_data_io.py` |
 | Пивоты / тренд | `test_pivots_trend.py` |
 | SMS / OTE / Breakout | `test_signals.py` |
 | Telegram-алерты (ТФ, deviation в тексте) | `test_telegram.py` |
@@ -271,14 +271,23 @@ requirements.txt
 - `/status`: строка `Alert memory: N монет` (или `Alert memory: 0`), рядом с Pause cache.  
 - Env: `ANTISPAM_HOURS=24` (часы).
 
+## Rate limit (100410)
+
+- `GLOBAL_RPS_LIMIT=4` (пауза ~0.25 с = `1/RPS`), дефолт в `.env`.  
+- `100410` / Too many requests: backoff **2→4→8 с** + jitter `random.uniform(0, 1)`, **3 повтора** (1 исходный запрос + 3 повтора = 4 вызова `fetch_ohlcv`, 3 sleep).  
+- Лог каждого повтора: `[info] rate limit retry N/3 sleep X.XXs` (фактическое время с jitter, 2 знака).  
+- Финал: `[warn] rate limit retry failed after 3 retries: <symbol> <tf>` → `None` → `[skip] неполные данные (CSV сохранены)`.  
+- `RateLimitExceeded` / `DDoSProtection` → `sleep(5)` как раньше.  
+- `109429` — старый путь (`_retry_sleep_seconds`); новый backoff не применяется.  
+- Wick 5m (`check_wick_volume`): `100410` → `n/a`; новый backoff не применяется.  
+- Circuit breaker **не** добавляли — отдельная задача, если RPS 4 + backoff не хватит.
+
 ## Антиспам и устойчивость
 
 - не чаще 1 алерта на монету за `ANTISPAM_HOURS` (см. выше)  
 - фильтр свежести Entry: тикер vs `sig['entry']` (`MAX_ENTRY_DEVIATION` / `/deviation`)  
 - `only_last` — без повторных алертов 4h/1d на каждом часовом цикле  
-- `GLOBAL_RPS_LIMIT=5` (пауза ~0.2 с между запросами)  
-- `100410` / Too many requests: sleep 2с + **1** повтор; второй fail → `None` + warn  
-- `109429` — длинный retry; `RateLimitExceeded` — пауза 5с  
+- rate limit / `100410` — см. раздел выше  
 - CSV 4h/1d: если файл свежий (<4ч / <24ч) — без fetch (кэш)  
 - `109415` → pause-кэш по `pause_until` (см. выше); CSV **не** чистим  
 - пауза из Telegram не убивает процесс; mid-scan тоже останавливает алерты  

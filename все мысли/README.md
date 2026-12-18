@@ -24,7 +24,8 @@
 
 | Коммит | Суть |
 |--------|------|
-| (след.) | антиспам `alert_memory.json` переживает рестарт; parse failed + `body:` |
+| (след.) | 100410: RPS 4 + backoff 2→4→8 с jitter, 3 повтора |
+| (пред.) | антиспам `alert_memory.json` переживает рестарт; parse failed + `body:` |
 | (пред.) | pause-кэш 109415 → `pause_cache.json`, CSV не чистим |
 | (пред.) | Day Open barrier выкл по умолчанию + `/day_open_barrier` |
 | (пред.) | Дневные барьеры TP: `/min_rr` `/tp_buf` `/tp_barriers`, `find_tp_barrier` |

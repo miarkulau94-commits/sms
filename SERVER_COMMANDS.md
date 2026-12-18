@@ -91,6 +91,8 @@ systemctl status sms-bot --no-pager
 
 ```bash
 cd /root/sms && git pull && systemctl restart sms-bot
+grep -E '^GLOBAL_RPS_LIMIT=' /root/sms/.env || echo "не задан (будет дефолт 4)"
+# если =5 → поставить =4 и systemctl restart sms-bot
 ```
 
 Если `git pull` ругается на локальные правки:
@@ -253,6 +255,7 @@ SMS Wick Volume %: пороги в `.env` / `bot_settings` (`WICK_VOL_MIN=20`, `
 ```bash
 cat /root/sms/data/bot_settings.json
 cat /root/sms/data/alert_memory.json   # может отсутствовать до первого алерта
+grep -E '^GLOBAL_RPS_LIMIT=' /root/sms/.env || echo "не задан (будет дефолт 4)"
 ```
 
 ---

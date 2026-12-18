@@ -141,7 +141,7 @@ def test_market_paused_error_is_exception():
 def test_constants_defined():
     assert bs.TIMEFRAMES == ("1h", "4h", "1d")
     assert "1h" in bs.TIMEFRAME_MS
-    assert bs.GLOBAL_RPS_LIMIT == 5
+    assert bs.GLOBAL_RPS_LIMIT == 4
     assert bs.BOOTSTRAP_DAYS["1h"] > 0
     assert bs.DEFAULT_PIVOT_LEFT == 10
     assert bs.DEFAULT_PIVOT_RIGHT == 1
@@ -328,10 +328,13 @@ def test_fetch_ohlcv_rate_limit_then_ok():
         ccxt.RateLimitExceeded("slow"),
         [[1, 1, 1, 1, 1, 1]],
     ]
-    with patch("bingx_scanner.rate_limit_sleep"), patch("bingx_scanner.time.sleep"):
+    with patch("bingx_scanner.rate_limit_sleep"), patch(
+        "bingx_scanner.time.sleep"
+    ) as slept:
         out = bs._fetch_ohlcv_with_retry(ex, "BTC/USDT:USDT", "1h")
     assert out == [[1, 1, 1, 1, 1, 1]]
     assert ex.fetch_ohlcv.call_count == 2
+    slept.assert_called_with(5)
 
 
 def test_download_initial_empty_batch_returns_none(tmp_path, monkeypatch):

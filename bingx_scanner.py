@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import json
 import os
+import random
 import re
 import threading
 import time
@@ -103,8 +104,12 @@ def _env_float(name: str, default: float) -> float:
         return default
 
 
-# Лимит запросов к BingX (пауза = 1/RPS). Дефолт 5 → ~0.2 с.
-GLOBAL_RPS_LIMIT = max(1, _env_int("GLOBAL_RPS_LIMIT", 5))
+# Лимит запросов к BingX (пауза = 1/RPS). Дефолт 4 → ~0.25 с.
+GLOBAL_RPS_LIMIT = max(1, _env_int("GLOBAL_RPS_LIMIT", 4))
+
+# 100410: 1 исходный запрос + 3 повтора; паузы 2→4→8 с + jitter [0, 1]
+_TOO_MANY_BACKOFF_SEC = (2.0, 4.0, 8.0)
+_TOO_MANY_MAX_RETRIES = 3
 
 # SMS: доля объёма 5m-свечей в тени пивота (wick volume %)
 DEFAULT_WICK_VOL_MIN = _env_float("WICK_VOL_MIN", 20.0)
@@ -185,7 +190,7 @@ class MarketPausedError(Exception):
 
 
 def rate_limit_sleep() -> None:
-    """Пауза между запросами к BingX (~0.2 с при GLOBAL_RPS_LIMIT=5)."""
+    """Пауза между запросами к BingX (~0.25 с при GLOBAL_RPS_LIMIT=4)."""
     time.sleep(1.0 / GLOBAL_RPS_LIMIT)
 
 
@@ -207,7 +212,7 @@ def _is_pause_error(exc: Exception) -> bool:
 
 
 def _is_too_many_requests_error(exc: Exception) -> bool:
-    """BingX 100410 / Too many requests — короткий retry (1 раз)."""
+    """BingX 100410 / Too many requests — backoff 2→4→8 с jitter, 3 повтора."""
     text = str(exc)
     low = text.lower()
     return (
@@ -240,6 +245,12 @@ def _retry_sleep_seconds(exc: Exception) -> float:
     return 5.0
 
 
+def _too_many_backoff_sleep(retry_n: int) -> float:
+    """Пауза перед повтором N (1..3): 2/4/8 + random.uniform(0, 1)."""
+    base = _TOO_MANY_BACKOFF_SEC[retry_n - 1]
+    return base + random.uniform(0.0, 1.0)
+
+
 def _fetch_ohlcv_with_retry(
     exchange: ccxt.bingx,
     symbol: str,
@@ -247,7 +258,7 @@ def _fetch_ohlcv_with_retry(
     since: int | None = None,
     limit: int = 500,
 ) -> list | None:
-    """OHLCV с retry. 100410 → sleep 2 + 1 повтор; pause (109415) → MarketPausedError."""
+    """OHLCV с retry. 100410 → backoff 2→4→8 + jitter, 3 повтора; pause → MarketPausedError."""
     too_many_retries = 0
     while True:
         try:
@@ -261,17 +272,19 @@ def _fetch_ohlcv_with_retry(
             if _is_pause_error(exc):
                 raise MarketPausedError(f"{symbol} {timeframe}: {exc}") from exc
             if _is_too_many_requests_error(exc):
-                if too_many_retries >= 1:
+                if too_many_retries >= _TOO_MANY_MAX_RETRIES:
                     print(
-                        f"[warn] rate limit retry failed: {symbol} {timeframe}"
+                        f"[warn] rate limit retry failed after 3 retries: "
+                        f"{symbol} {timeframe}"
                     )
                     return None
                 too_many_retries += 1
+                sleep_s = _too_many_backoff_sleep(too_many_retries)
                 print(
-                    f"[retry] {symbol} {timeframe}: 100410/too many requests, "
-                    f"пауза 2 сек, повтор 1/1... ({exc})"
+                    f"[info] rate limit retry {too_many_retries}/3 "
+                    f"sleep {sleep_s:.2f}s"
                 )
-                time.sleep(2)
+                time.sleep(sleep_s)
                 continue
             if _is_retryable_api_error(exc):
                 wait = _retry_sleep_seconds(exc)
