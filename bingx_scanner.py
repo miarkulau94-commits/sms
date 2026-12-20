@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 
 import alert_memory as _alert_memory
 import pause_cache as _pause_cache
+import universe as _universe
 
 MSK = ZoneInfo("Europe/Moscow")
 
@@ -169,7 +170,13 @@ DEFAULT_BOT_SETTINGS: dict = {
     "tp_barrier_buffer": DEFAULT_TP_BARRIER_BUFFER,
     "use_tp_barriers": DEFAULT_USE_TP_BARRIERS,
     "use_day_open_barrier": DEFAULT_USE_DAY_OPEN_BARRIER,
+    "universe_mode": "all",
 }
+
+UNIVERSE_MODE_ALL = "all"
+UNIVERSE_MODE_TOP200 = "top200"
+# Число пар BingX с последнего скана. /status не ходит в биржу.
+_bingx_universe_pair_count: int | None = None
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
@@ -1082,6 +1089,13 @@ def _tradingview_bingx_url(symbol: str) -> str:
     )
 
 
+def normalize_universe_mode(value) -> str:
+    raw = str(value or "").strip().lower()
+    if raw == UNIVERSE_MODE_TOP200:
+        return UNIVERSE_MODE_TOP200
+    return UNIVERSE_MODE_ALL
+
+
 def normalize_signal_tfs(tfs: list | tuple | None) -> list[str]:
     """Оставляет только 1h/4h/1d в стабильном порядке; пусто → дефолт настроек."""
     allowed = set(TIMEFRAMES)
@@ -1667,6 +1681,9 @@ def _default_settings() -> dict:
                 DEFAULT_BOT_SETTINGS["use_day_open_barrier"]
             )
         ),
+        "universe_mode": normalize_universe_mode(
+            DEFAULT_BOT_SETTINGS["universe_mode"]
+        ),
     }
 
 
@@ -1756,6 +1773,12 @@ def load_bot_settings() -> dict:
                                 DEFAULT_BOT_SETTINGS["use_day_open_barrier"],
                             )
                         ),
+                        "universe_mode": normalize_universe_mode(
+                            raw.get(
+                                "universe_mode",
+                                DEFAULT_BOT_SETTINGS["universe_mode"],
+                            )
+                        ),
                     }
         except Exception as exc:
             print(f"[warn] load_bot_settings: {exc}")
@@ -1841,6 +1864,12 @@ def save_bot_settings(settings: dict) -> dict:
             settings.get(
                 "use_day_open_barrier",
                 DEFAULT_BOT_SETTINGS["use_day_open_barrier"],
+            )
+        ),
+        "universe_mode": normalize_universe_mode(
+            settings.get(
+                "universe_mode",
+                DEFAULT_BOT_SETTINGS["universe_mode"],
             )
         ),
     }
@@ -1970,6 +1999,21 @@ def seconds_until_next_selected_candles(
     )
 
 
+def _filter_scan_universe(
+    symbols: list[str], settings: dict
+) -> tuple[list[str], str]:
+    """Фильтр top200 до цикла по монетам. Режим читается один раз на скан."""
+    mode = normalize_universe_mode(settings.get("universe_mode"))
+    if mode != UNIVERSE_MODE_TOP200:
+        return symbols, "universe: all"
+    top_symbols = _universe.get_top200_bingx_symbols(set(symbols))
+    if top_symbols is None:
+        return symbols, "universe: all"
+    allowed = set(top_symbols)
+    filtered = [sym for sym in symbols if sym in allowed]
+    return filtered, f"universe: top200, {len(top_symbols)} монет, без стейблов"
+
+
 def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
     """SMS/Breakout на выбранных ТФ; CSV качаются только нужные, скан — по каденсу режима."""
     settings = load_bot_settings()
@@ -1983,6 +2027,9 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
 
     ex = exchange or _make_exchange()
     symbols = get_all_usdt_futures(ex)
+    global _bingx_universe_pair_count
+    _bingx_universe_pair_count = len(symbols)
+    symbols, universe_label = _filter_scan_universe(symbols, settings)
     total = len(symbols)
     boot_tfs = normalize_signal_tfs(settings.get("signal_tfs"))
     boot_data_tfs = data_tfs_needed(boot_tfs)
@@ -1990,7 +2037,8 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
     boot_left = normalize_pivot_left(settings.get("pivot_left", DEFAULT_PIVOT_LEFT))
     boot_right = normalize_pivot_right(settings.get("pivot_right", DEFAULT_PIVOT_RIGHT))
     print(
-        f"[scan] старт, пар: {total}, поиск: {', '.join(boot_tfs)}, "
+        f"[scan] старт, пар: {total} ({universe_label}), "
+        f"поиск: {', '.join(boot_tfs)}, "
         f"скачивание: {', '.join(boot_data_tfs)}, каденс: {boot_cadence}, "
         f"Pivot L={boot_left} R={boot_right}"
     )
@@ -2579,6 +2627,7 @@ BOT_MENU_COMMANDS: list[dict[str, str]] = [
     {"command": "day_open_barrier", "description": "🌅 Day Open как барьер TP вкл/выкл"},
     {"command": "deviation", "description": "📏 Отклонение от Entry (макс. %)"},
     {"command": "wick_vol", "description": "🔥 Wick Volume % (SMS)"},
+    {"command": "universe", "description": "🌐 Вселенная скана: all / top200"},
     {"command": "help", "description": "❓ Справка по командам и подтверждению"},
 ]
 
@@ -2819,6 +2868,7 @@ def _settings_status_text() -> str:
         alert_mem_line = _alert_memory.status_alert_memory_line()
     except Exception:
         alert_mem_line = "Alert memory: 0"
+    universe_line = _universe_status_line(s)
     return (
         f"<b>Статус бота</b>\n"
         f"Состояние: {state}\n"
@@ -2836,6 +2886,7 @@ def _settings_status_text() -> str:
         f"Day Open barrier: <b>{day_open_label}</b>\n"
         f"{html.escape(pause_line)}\n"
         f"{html.escape(alert_mem_line)}\n"
+        f"{html.escape(universe_line)}\n"
         f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
         f"Wick Volume: min=<b>{wick_min:g}%</b> / "
         f"strong=<b>{wick_strong:g}%</b>\n"
@@ -2843,6 +2894,21 @@ def _settings_status_text() -> str:
         f"Снайпер: 1h→4h+1d; 4h→1d; 1d→снайпера нет\n"
         f"ТФ и тип алертов — отдельно (/mode_* и /alerts_*)"
     )
+
+
+def _universe_status_line(settings: dict | None = None) -> str:
+    s = settings if settings is not None else load_bot_settings()
+    mode = normalize_universe_mode(s.get("universe_mode"))
+    if mode == UNIVERSE_MODE_TOP200:
+        cache = _universe.load_universe_cache()
+        symbols = cache.get("symbols") if isinstance(cache, dict) else None
+        n = len(symbols) if isinstance(symbols, list) else 0
+        if n <= 0:
+            return "Universe: top200 (0 монет, кэш пуст)"
+        return f"Universe: top200 ({n} монет, без стейблов)"
+    if _bingx_universe_pair_count is None:
+        return "Universe: all"
+    return f"Universe: all ({_bingx_universe_pair_count} пар)"
 
 
 def _help_text() -> str:
@@ -2893,6 +2959,11 @@ def _help_text() -> str:
         "   пример: <code>/wick_vol 15 50</code> или <code>/wick_vol 15</code> "
         "(только min; 0 &lt; min &lt; strong ≤ 100)\n"
         "   алиас: /wick\n\n"
+        "<b>Вселенная скана</b>\n"
+        "🌐 /universe — текущий режим\n"
+        "🌐 /universe top200 — топ CMC без стейблов (со следующего скана)\n"
+        "🌐 /universe all — все пары BingX (со следующего скана)\n"
+        "🌐 /universe refresh — обновить кэш CMC, режим не меняет\n\n"
         "⚠️ Смена настроек — только после «✅ Подтвердить» (60 сек).\n"
         "💾 CSV качаются по каденсу режима; поиск и алерты — из меню."
     )
@@ -3033,6 +3104,16 @@ def _apply_confirmed_action(action: str, payload: dict) -> str:
         request_wake()
         state = "ON" if on else "OFF"
         return f"🌅 Day Open barrier: <b>{state}</b>"
+    if action == "universe":
+        mode = normalize_universe_mode(payload.get("universe_mode"))
+        if mode == UNIVERSE_MODE_ALL:
+            settings["universe_mode"] = UNIVERSE_MODE_ALL
+            save_bot_settings(settings)
+            return (
+                "🌐 Universe: <b>all</b>. "
+                "Применится со следующего скана."
+            )
+        return _enable_universe_top200(settings)
     return "Неизвестное действие."
 
 
@@ -3055,6 +3136,54 @@ def _ask_pivots_confirm(chat_id, left: int, right: int) -> None:
         "pivots",
         f"Установить Pivot Left=<b>{left}</b> Right=<b>{right}</b>?",
         payload={"left": left, "right": right},
+    )
+
+
+def _enable_universe_top200(settings: dict) -> str:
+    if not _universe.cmc_api_key_set():
+        return "❌ CMC_API_KEY не задан в .env"
+    bingx = set(get_all_usdt_futures())
+    top_symbols = _universe.get_top200_bingx_symbols(bingx)
+    if top_symbols is None:
+        return "❌ CMC недоступен, кэша нет — режим не изменён"
+    settings["universe_mode"] = UNIVERSE_MODE_TOP200
+    save_bot_settings(settings)
+    return (
+        f"🌐 Universe: <b>top200</b> ({len(top_symbols)} монет, без стейблов). "
+        "Применится со следующего скана."
+    )
+
+
+def _universe_command_text() -> str:
+    s = load_bot_settings()
+    return (
+        f"{_universe_status_line(s)}\n"
+        "Смена режима применится со следующего скана.\n"
+        "Команды: <code>/universe top200</code>, "
+        "<code>/universe all</code>, <code>/universe refresh</code>"
+    )
+
+
+def _refresh_universe_command() -> str:
+    bingx = set(get_all_usdt_futures())
+    refreshed = _universe.refresh_universe_from_cmc(bingx)
+    if refreshed is None:
+        return "⚠️ CMC недоступен, кэш universe не изменён."
+    cache = _universe.load_universe_cache()
+    updated = cache.get("updated_at_ms")
+    when = ""
+    if updated is not None:
+        when = _universe._format_cache_date(int(updated))
+    stables = _universe.last_stable_filtered_count()
+    print(
+        f"[info] universe refresh: {len(refreshed)} монет, "
+        f"стейблов отфильтровано {stables}, {when}"
+    )
+    return (
+        f"🌐 Кэш universe обновлён: <b>{len(refreshed)}</b> монет, "
+        f"стейблов отфильтровано <b>{stables}</b>"
+        + (f", {html.escape(when)}" if when else "")
+        + ". Режим не изменён."
     )
 
 
@@ -3506,6 +3635,33 @@ def handle_telegram_message(msg: dict) -> None:
             "alerts",
             f"Тип алертов: <b>{html.escape(alert_filter_label(filt))}</b>?",
             payload={"alert_filter": filt},
+        )
+        return
+
+    if cmd == "/universe":
+        parts = text.split()
+        arg = parts[1].strip().lower() if len(parts) > 1 else ""
+        if not arg:
+            _tg_send(chat_id, _universe_command_text())
+            return
+        if arg == "refresh":
+            _tg_send(chat_id, _refresh_universe_command())
+            return
+        if arg in ("top200", "all"):
+            label = "top200" if arg == "top200" else "all"
+            _ask_confirm(
+                chat_id,
+                "universe",
+                f"Переключить universe на <b>{label}</b>? "
+                "Применится со следующего скана.",
+                payload={"universe_mode": arg},
+            )
+            return
+        _tg_send(
+            chat_id,
+            "Использование: <code>/universe</code>, "
+            "<code>/universe top200</code>, <code>/universe all</code>, "
+            "<code>/universe refresh</code>",
         )
         return
 

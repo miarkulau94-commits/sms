@@ -49,6 +49,7 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 | 🌅 `/day_open_barrier` | Day Open как барьер TP вкл/выкл, дефолт **выкл** |
 | 📏 `/deviation` | Макс. отклонение тикера от Entry (%) |
 | 🔥 `/wick_vol` | Wick Volume % для SMS (min / strong); алиас `/wick` |
+| 🌐 `/universe` | вселенная скана: `all` / `top200` / `refresh` |
 | ❓ `/help` | справка |
 
 **ТФ и тип алертов независимы:** `/mode_*` (где искать), `/alerts_*` (что слать).  
@@ -73,7 +74,8 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
   "use_tp_barriers": true,
   "use_day_open_barrier": false,
   "wick_vol_min": 20,
-  "wick_vol_strong": 40
+  "wick_vol_strong": 40,
+  "universe_mode": "all"
 }
 ```
 
@@ -82,7 +84,7 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 ## Цикл работы
 
 1. Фоновый long-poll Telegram (меню / подтверждения).  
-2. Если не на паузе — скан всех USDT swap-пар (CSV 1h+4h+1d).  
+2. Если не на паузе — скан USDT swap-пар: все пары (`universe_mode=all`, дефолт) или top200 CMC без стейблов. CSV по-прежнему с BingX.  
 3. По умолчанию только **снайперский SMS** на выбранных ТФ; Pivot L/R; антиспам 1 монета / `ANTISPAM_HOURS` (дефолт 24ч, переживает рестарт).  
 4. Сигнал только с **последней** закрытой свечи ТФ (`only_last`: confirm == last bar).  
 5. Перед алертом: `fetch_ticker.last` vs Entry — если отклонение > лимита, сигнал пропускается.  
@@ -201,6 +203,7 @@ pytest -q
 | Wick Volume % (SMS filter + scan branches) | `test_wick_volume.py` |
 | Дневные барьеры TP (`find_tp_barrier`, skip RR) | `test_tp_barriers.py` |
 | Pause cache 109415 | `test_pause_cache.py`, `test_scan.py` |
+| Universe top200 CMC | `test_universe.py` |
 | Антиспам `alert_memory.json` | `test_alert_memory.py`, `test_scan.py` |
 
 ## Индикатор TradingView
@@ -225,6 +228,7 @@ pytest -q
 bingx_scanner.py                 # сканер, сигналы, Telegram-меню, сон, настройки
 pause_cache.py                   # 109415 → data/pause_cache.json
 alert_memory.py                  # антиспам → data/alert_memory.json
+universe.py                      # top200 CMC → data/universe_cache.json
 тест стратегии/                  # бэктест SMS+Breakout (--tf 1h|4h|1d)
 все мысли/                       # память проекта для AI и документации
 indicators/SMS_Breakout_BingX.pine
@@ -251,6 +255,28 @@ requirements.txt
 | пароли VPS | никогда в git и в чат |
 
 Индикатор, код бота и остальная память в `все мысли/` (кроме `ГРАБЛИ.md`) — в git.
+
+## Universe (top200 CMC)
+
+Список монет для скана можно сузить до топ-200 CoinMarketCap **без стейблкоинов**. Свечи по-прежнему качаются с **BingX**. Дефолт — `universe_mode=all` (все пары, как раньше). Переключатель: Telegram `/universe`.
+
+- CMC: `GET /v1/cryptocurrency/listings/latest?limit=200`. После исключения стейблов и пересечения с BingX монет будет **меньше 200** (список до 200 не добиваем). Если N заметно меньше 200 — это сигнал, не ошибка.  
+- Стейблы исключаются по тегу CMC `stablecoin` и по `STABLECOIN_SYMBOLS` (USDT, USDC, DAI, FDUSD и т.п.).  
+- Маппинг: алиас как в бэктесте (`1000PEPE`, `1000SHIB`, `MATIC→POL` и т.п.) → `SYM/USDT:USDT` → `1000SYM/USDT:USDT`. Нет пары на BingX — пропуск.  
+- Кэш: `data/universe_cache.json` (**не в git**), TTL `UNIVERSE_CACHE_TTL_HOURS=336` (14 дней). Обновление по TTL при старте скана и по `/universe refresh`. В цикле сна автообновления нет.  
+- `/universe` — показать режим, без confirm. `/universe top200` и `/universe all` — confirm 60 с, применяются **со следующего скана**. `/universe refresh` — без confirm, только кэш, режим не меняет.  
+- `/status`: `Universe: top200 (N монет, без стейблов)` или `Universe: all (M пар)`. M — число пар BingX с последнего скана, в памяти процесса; `/status` в биржу не ходит. Если скана ещё не было — `Universe: all`.  
+- Fallback: CMC недоступен и кэш есть → старый кэш + `[warn]`; кэша нет → скан в `all` + `[warn]`. Нет `CMC_API_KEY` → `/universe top200` ошибка, режим остаётся `all`.  
+- Лог старта: `[scan] старт, пар: N (universe: top200, M монет, без стейблов)` или `(universe: all)`.
+
+### Как получить CMC_API_KEY
+
+1. Регистрация: [pro.coinmarketcap.com/signup](https://pro.coinmarketcap.com/signup) — план **Basic free**, без карты.  
+2. Ключ — в Developer Portal (Dashboard).  
+3. Добавить в `.env`: `CMC_API_KEY=...`  
+4. Ключ **не коммитить** (`.env` в `.gitignore`).  
+5. Basic: **15k кредитов/мес**, **1 кредит** за вызов `listings/latest`. При TTL 336 ч (14 дней) расход копеечный.  
+6. Если ключа нет — `/universe top200` вернёт ошибку, режим останется `all`.
 
 ## Pause cache (109415)
 

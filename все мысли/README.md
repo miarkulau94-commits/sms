@@ -20,11 +20,13 @@
 - `тест стратегии/backtest_trades*`
 - пароли VPS
 
-## Срез 2026-12-19
+## Срез 2026-12-21
 
 | Коммит | Суть |
 |--------|------|
-| (этот коммит) | `RequestTimeout` 1×2с; parse-failed fallback 60m |
+| (этот коммит) | universe top200 CMC без стейблов, `/universe`, дефолт `all` |
+| `10108ac` | README: порядок RateLimitExceeded и live vs дефолт репо |
+| `3eccbc4` | `RequestTimeout` 1×2с; parse-failed fallback 60m |
 | `6bbc284` | доки деплоя `85e27b6` и live settings |
 | `85e27b6` | 100410 = OperationFailed: except ловит его, backoff 2→4→8 реально стартует |
 | `0f943d8` | диагностика: в логе `update_data` печатать `type(exc).__name__` |
@@ -49,4 +51,5 @@
 - SMS Wick: только в `scan_all_markets`; пороги `/wick_vol` (или `.env`); `< min` skip; в алерте «Объем в тени»; Breakout без фильтра.  
 - TP-барьеры: дневные пивоты/EQH·EQL режут TP; Day Open опционально (дефолт выкл); `/tp_barriers` `/day_open_barrier` `/min_rr` `/tp_buf`; низкий RR факт → skip.  
 - Rate limit: `GLOBAL_RPS_LIMIT=4`; BingX `100410` в ccxt = `OperationFailed` → ловить `ExchangeError` + `OperationFailed`; backoff 2→4→8 + jitter, 3 повтора; в логе `[info] rate limit retry N/3 sleep X.XXs`. `RateLimitExceeded`/`DDoSProtection` ловить раньше (`sleep(5)`). `RequestTimeout` — 1 retry `sleep(2)`, лог `request timeout retry 1/1`. Parse failed fallback **60m**.  
+- Universe: дефолт `all`; `/universe top200` — CMC без стейблов, данные с BingX; нужен `CMC_API_KEY`; TTL 14 дней; `data/universe_cache.json` не в git.  
 - VPS: после `git pull` сверяй `/status` и `data/bot_settings.json` (settings не в git). На 2026-12-18 после `85e27b6` live: поиск `1h+4h+1d`, deviation `0.5%` (не путать с дефолтом репо `1h+4h` / `1%`).

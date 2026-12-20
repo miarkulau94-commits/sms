@@ -468,13 +468,14 @@ def test_bot_menu_commands_list():
         "day_open_barrier",
         "deviation",
         "wick_vol",
+        "universe",
         "help",
     ]
     assert bs.DEFAULT_PIVOT_LEFT == 10
     assert bs.DEFAULT_PIVOT_RIGHT == 1
     for item in bs.BOT_MENU_COMMANDS:
         assert 3 <= len(item["description"]) <= 256
-        assert any(ch in item["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡⚖️🧱🚧🌅📏🔥❓")
+        assert any(ch in item["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡⚖️🧱🚧🌅📏🔥🌐❓")
 
 
 def test_bot_menu_descriptions_have_hints():

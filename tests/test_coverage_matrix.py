@@ -304,11 +304,12 @@ def test_bot_menu_commands_include_pivots_and_modes():
         "day_open_barrier",
         "deviation",
         "wick_vol",
+        "universe",
         "help",
     } <= cmds
     # визуальные подсказки в description
     assert all(
-        any(ch in c["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡⚖️🧱🚧🌅📏🔥❓")
+        any(ch in c["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡⚖️🧱🚧🌅📏🔥🌐❓")
         for c in bs.BOT_MENU_COMMANDS
     )
 
