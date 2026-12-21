@@ -8,7 +8,7 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 
 - **1155** пар с локальными CSV (USDT-M).
 - **4723** SMS-сделки на 1h: WR **50.31%**, expectancy **0.382 R**, P&L **$4,986**.
-- **341** unit-тест (`pytest -q`).
+- **395** unit-тест (`pytest -q`).
 - **4** бэктест-эксперимента задокументированы в [RESEARCH_REPORT.md](RESEARCH_REPORT.md).
 - Production-ready: pause cache, антиспам, backoff **2→4→8**, retry `RequestTimeout`.
 
@@ -42,11 +42,13 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 
 Кнопка **«Меню»** слева внизу: при старте бот сбрасывает старый список и ставит актуальный  
 (`deleteMyCommands` + `setMyCommands`). Слева — подсказка с эмодзи, справа — команда.  
-**Любое изменение** — только после «✅ Подтвердить» (60 сек).
+**Любое изменение настроек** — только после «✅ Подтвердить» (60 сек).  
+`/status` и `/stats` (в т.ч. `7d` / `30d` / `last N`) — **без** confirm.
 
 | Команда в Меню (слева подсказка) | Действие |
 |----------------------------------|----------|
 | 📊 `/status` | пауза, ТФ, пивоты, Pause cache, Alert memory, до след. скана |
+| 📈 `/stats` | live-статистика алертов (WR% / R gross); без confirm |
 | ⏸ `/pause` | стоп сканов (процесс жив) |
 | ▶️ `/resume` | снять паузу |
 | ⏱ `/mode_1h` `/mode_4h` `/mode_1d` | ТФ поиска |
@@ -99,11 +101,13 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 
 1. Фоновый long-poll Telegram (меню / подтверждения).  
 2. Если не на паузе — скан USDT swap-пар: все пары (`universe_mode=all`, дефолт) или top200 CMC без стейблов. CSV по-прежнему с BingX.  
-3. По умолчанию только **снайперский SMS** на выбранных ТФ; Pivot L/R; антиспам 1 монета / `ANTISPAM_HOURS` (дефолт 24ч, переживает рестарт).  
-4. Сигнал только с **последней** закрытой свечи ТФ (`only_last`: confirm == last bar).  
-5. Перед алертом: `fetch_ticker.last` vs Entry — если отклонение > лимита, сигнал пропускается.  
-6. **Умный сон** до ближайшей свечи среди выбранных ТФ **+ 60 сек**.  
-7. В алерте: **таймфрейм сигнала**, режим поиска бота, цена сейчас и отклонение от Entry.
+3. В начале скана (после prune): `update_outcomes` по open-алертам → лог `[info] stats: updated N open (…)`.  
+4. По умолчанию только **снайперский SMS** на выбранных ТФ; Pivot L/R; антиспам 1 монета / `ANTISPAM_HOURS` (дефолт 24ч, переживает рестарт).  
+5. Сигнал только с **последней** закрытой свечи ТФ (`only_last`: confirm == last bar).  
+6. Перед алертом: `fetch_ticker.last` vs Entry — если отклонение > лимита, сигнал пропускается.  
+7. После успешной отправки: `log_alert` → `data/alert_log.json` (см. Live stats).  
+8. **Умный сон** до ближайшей свечи среди выбранных ТФ **+ 60 сек**.  
+9. В алерте: **таймфрейм сигнала**, режим поиска бота, цена сейчас и отклонение от Entry.
 
 ### Пауза и смена режима mid-scan
 
@@ -219,6 +223,7 @@ pytest -q
 | Pause cache 109415 | `test_pause_cache.py`, `test_scan.py` |
 | Universe top200 CMC | `test_universe.py` |
 | Антиспам `alert_memory.json` | `test_alert_memory.py`, `test_scan.py` |
+| Live stats `alert_log.json` / `/stats` | `test_alert_stats.py`, `test_bot_control.py`, `test_scan.py` |
 
 ## Research & Validation
 
@@ -244,6 +249,7 @@ We tested 4 major hypotheses on 1155 pairs and 4723+ trades: S/R filter, 1W tren
 
 ```
 bingx_scanner.py                 # сканер, сигналы, Telegram-меню, сон, настройки
+alert_stats.py                   # live stats → data/alert_log.json, /stats
 pause_cache.py                   # 109415 → data/pause_cache.json
 alert_memory.py                  # антиспам → data/alert_memory.json
 universe.py                      # top200 CMC → data/universe_cache.json
@@ -265,7 +271,7 @@ requirements.txt
 
 | Путь / секрет | Почему |
 |---------------|--------|
-| `data/` | CSV свечей + `bot_settings.json` + `pause_cache.json` + `alert_memory.json` |
+| `data/` | CSV свечей + `bot_settings.json` + `pause_cache.json` + `alert_memory.json` + `alert_log.json` |
 | `.env` | токены Telegram / секреты |
 | `все мысли/ГРАБЛИ.md` | локальный журнал ошибок AI (в `.gitignore`) |
 | `тест стратегии/backtest_results*` | локальные отчёты бэктеста |
@@ -308,6 +314,19 @@ requirements.txt
 - Если в теле нет расписания → **fallback 60 мин** (`PAUSE_PARSE_FAILED_FALLBACK_MIN`, дефолт **60**), лог `[pause] … parse failed, fallback 60m | body: <200 chars>`.  
 - `/status`: `Pause cache: N монет, ближайшее открытие через Xч Yм` (или `Pause cache: 0`). `/status` от длины fallback не зависит.  
 - Env: `PAUSE_SAFETY_MARGIN_MIN=5` (минуты до `pause_until`); `PAUSE_PARSE_FAILED_FALLBACK_MIN=60`. Файл кэша **не в git**.
+
+## Live stats (alert_log.json)
+
+Live-учёт алертов после отправки в Telegram: исходы TP/SL/expired по CSV, команда `/stats`.  
+`/status` **не** менялся (статус настроек отдельно).
+
+- **Модуль:** `alert_stats.py`. Файл: `data/alert_log.json` (**не в git**). При старте `load_alert_log()`; в начале каждого скана (после prune, до цикла по монетам) — `update_outcomes(refresh_fn=update_data)`.  
+- **`log_alert`** после успешного `send_telegram_alert` + `mark_alert_sent`: `symbol`, `tf`, `direction`, `entry`, `sl`, `tp`, `type`, `wick`, `funding`, `alert_filter`, `universe_mode` (те же, что при отправке; дефолт `sniper_sms` / `all`), `created_at_ms`, `id = symbol_tf_created_at_ms`.  
+- **`update_outcomes`:** только open; refresh → DataFrame (используем) / `None` или exception (оставляем open, не падаем). Свечи **строго после** `created_at_ms`. Expiry: **24 / 18 / 10** баров (1h / 4h / 1d), как в бэктесте. На одной свече TP+SL → **`hit_sl`**. Лимит refresh: **`MAX_OPEN_REFRESH=50`** самых старых open; остальные — в следующем скане. Лог: `[info] stats: updated N open (M TP, K SL, L expired)` — только по обновлённым N.  
+- **Метрики:** WR% = `tp / (tp + sl)`; expectancy = mean R по `tp + sl + expired`.  
+- **\* R gross, fees/slippage not included** — сноска в тексте `/stats` и здесь. P&L в $ не считается.  
+- **`/stats`** (без confirm): общая сводка; `/stats 7d`, `/stats 30d`, `/stats last 10`. Неизвестный аргумент → сводка + подсказка. Breakdown: By TF, By type; By mode — только если режимов (`alert_filter` / `universe_mode`) **>1**.  
+- **Prune при save:** если записей >1000 — удалять старые **closed**; **open не трогать**. Если open >1000 — prune не делаем.
 
 ## Антиспам (alert_memory.json)
 

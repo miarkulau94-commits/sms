@@ -446,6 +446,7 @@ def test_bot_menu_commands_list():
     names = [c["command"] for c in bs.BOT_MENU_COMMANDS]
     assert names == [
         "status",
+        "stats",
         "pause",
         "resume",
         "mode_1h",
@@ -473,9 +474,12 @@ def test_bot_menu_commands_list():
     ]
     assert bs.DEFAULT_PIVOT_LEFT == 10
     assert bs.DEFAULT_PIVOT_RIGHT == 1
+    by_cmd = {c["command"]: c["description"] for c in bs.BOT_MENU_COMMANDS}
+    assert by_cmd["stats"].startswith("📈")
+    assert names.index("stats") == names.index("status") + 1
     for item in bs.BOT_MENU_COMMANDS:
         assert 3 <= len(item["description"]) <= 256
-        assert any(ch in item["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡⚖️🧱🚧🌅📏🔥🌐❓")
+        assert any(ch in item["description"] for ch in "📊📈⏸▶️⏱🎯⚠️📨🚀📐💰🛡⚖️🧱🚧🌅📏🔥🌐❓")
 
 
 def test_bot_menu_descriptions_have_hints():
@@ -561,6 +565,7 @@ def test_status_and_help_text(monkeypatch):
     assert "/rr" in help_t and "/stop_buf" in help_t
     assert "/min_rr" in help_t and "/tp_buf" in help_t and "/tp_barriers" in help_t
     assert "/day_open_barrier" in help_t
+    assert "/stats" in help_t
     assert "☰ Меню" in help_t or "Меню" in help_t
     assert "Тип алертов" in st
     assert "Каденс скана" in st and "4h" in st
@@ -570,6 +575,9 @@ def test_status_and_help_text(monkeypatch):
     assert "Day Open barrier:" in st
     assert "Pause cache:" in st
     assert "Alert memory:" in st
+    # /status не должен тащить live-статистику алертов
+    assert "Live stats" not in st
+    assert "Expectancy:" not in st
 
     assert "Риск/прибыль" in st or "RR" in st
 
@@ -634,6 +642,43 @@ def test_messages_status_help_unknown(monkeypatch):
     assert "Статус" in sent[0] or "статус" in sent[0].lower()
     assert "Управление" in sent[1] or "/pause" in sent[1]
     assert "Не понял" in sent[2]
+
+
+def test_stats_commands_no_confirm(monkeypatch, tmp_path):
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "42")
+    sent = []
+    monkeypatch.setattr(bs, "_tg_send", lambda *a, **k: sent.append(a[1]))
+    log_path = tmp_path / "alert_log.json"
+    monkeypatch.setattr(bs._alert_stats, "ALERT_LOG_PATH", log_path)
+    bs._alert_stats.reset_alert_log_for_tests()
+    bs._alert_stats.log_alert(
+        {
+            "symbol": "BTC/USDT:USDT",
+            "tf": "1h",
+            "direction": "bullish",
+            "entry": 100.0,
+            "sl": 90.0,
+            "tp": 120.0,
+            "created_at_ms": 1_700_000_000_000,
+            "type": "SMS",
+            "alert_filter": "sniper_sms",
+            "universe_mode": "all",
+        },
+        path=log_path,
+    )
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/stats"})
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/stats 7d"})
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/stats 30d"})
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/stats last 10"})
+    bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/stats foo"})
+    assert len(sent) == 5
+    assert any("Live stats" in t or "Alerts:" in t for t in sent[:4])
+    assert "Доступно:" in sent[-1]
+    assert "R gross" in sent[0]
+    assert all(
+        (not isinstance(v, dict)) or v.get("action") != "stats"
+        for v in bs._pending_confirm.values()
+    )
 
 
 def test_menu_mode_commands_ask_confirm(monkeypatch):

@@ -19,6 +19,7 @@ import requests
 from dotenv import load_dotenv
 
 import alert_memory as _alert_memory
+import alert_stats as _alert_stats
 import pause_cache as _pause_cache
 import universe as _universe
 
@@ -2026,6 +2027,20 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
     _alert_memory.prune_expired()
 
     ex = exchange or _make_exchange()
+
+    # Live stats: исходы open-алертов по CSV (до цикла по монетам)
+    try:
+        stats_res = _alert_stats.update_outcomes(
+            refresh_fn=lambda sym, tf: update_data(sym, timeframe=tf, exchange=ex)
+        )
+        print(
+            f"[info] stats: updated {stats_res['updated']} open "
+            f"({stats_res['tp']} TP, {stats_res['sl']} SL, "
+            f"{stats_res['expired']} expired)"
+        )
+    except Exception as exc:
+        print(f"[warn] stats update_outcomes: {exc}")
+
     symbols = get_all_usdt_futures(ex)
     global _bingx_universe_pair_count
     _bingx_universe_pair_count = len(symbols)
@@ -2354,6 +2369,33 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 # send_telegram_alert сам ещё раз проверяет паузу
                 if send_telegram_alert(sig):
                     _alert_memory.mark_alert_sent(symbol)
+                    try:
+                        live_settings = load_bot_settings()
+                        _alert_stats.log_alert(
+                            {
+                                "symbol": symbol,
+                                "tf": str(sig.get("timeframe") or ""),
+                                "direction": str(sig.get("direction") or ""),
+                                "entry": float(sig.get("entry") or 0.0),
+                                "sl": float(sig.get("stop") or 0.0),
+                                "tp": float(sig.get("tp") or 0.0),
+                                "created_at_ms": int(time.time() * 1000),
+                                "type": str(sig.get("signal_type") or "SMS"),
+                                "wick": sig.get("wick_vol_pct"),
+                                "funding": sig.get("funding_rate_pct"),
+                                "alert_filter": normalize_alert_filter(
+                                    live_settings.get("alert_filter"),
+                                    sniper_sms_only=live_settings.get(
+                                        "sniper_sms_only"
+                                    ),
+                                ),
+                                "universe_mode": normalize_universe_mode(
+                                    live_settings.get("universe_mode")
+                                ),
+                            }
+                        )
+                    except Exception as exc:
+                        print(f"[warn] stats log_alert: {exc}")
                     rate_limit_sleep()
                     break
                 print(f"[warn] алерт не отправлен: {symbol}")
@@ -2605,6 +2647,7 @@ _MODE_PRESETS: dict[str, list[str]] = {
 # Команды кнопки «Меню» слева внизу (description ≤ 256; слева подсказка, справа /cmd)
 BOT_MENU_COMMANDS: list[dict[str, str]] = [
     {"command": "status", "description": "📊 Статус — пауза, ТФ, тип алертов"},
+    {"command": "stats", "description": "📈 Статистика алертов (WR / R)"},
     {"command": "pause", "description": "⏸ Пауза сканов (процесс жив)"},
     {"command": "resume", "description": "▶️ Снять паузу и сканировать"},
     {"command": "mode_1h", "description": "⏱ Поиск на 1h"},
@@ -2911,12 +2954,39 @@ def _universe_status_line(settings: dict | None = None) -> str:
     return f"Universe: all ({_bingx_universe_pair_count} пар)"
 
 
+def _stats_command_reply(text: str) -> str:
+    """
+    /stats — сводка; /stats 7d|30d — период; /stats last 10 — последние N.
+    Неизвестный аргумент → сводка + подсказка. Без confirm.
+    """
+    parts = str(text or "").strip().split()
+    hint = "Доступно: /stats, /stats 7d, /stats 30d, /stats last 10"
+    try:
+        if len(parts) == 1:
+            return _alert_stats.format_stats()
+        if len(parts) == 2 and parts[1].lower() in {"7d", "30d"}:
+            return _alert_stats.format_stats(period=parts[1].lower())
+        if (
+            len(parts) >= 3
+            and parts[1].lower() == "last"
+            and str(parts[2]).isdigit()
+        ):
+            n = max(1, min(50, int(parts[2])))
+            return _alert_stats.format_stats_last(n)
+        return _alert_stats.format_stats() + "\n\n" + html.escape(hint)
+    except Exception as exc:
+        print(f"[warn] /stats: {exc}")
+        return "Не удалось посчитать статистику. Попробуй позже."
+
+
 def _help_text() -> str:
     return (
         "<b>📡 SMS / Breakout — управление</b>\n\n"
         "Открой <b>☰ Меню</b> слева внизу — слева подсказка, справа команда.\n\n"
         "<b>Основные</b>\n"
         "📊 /status — пауза, ТФ, тип алертов, пивоты\n"
+        "📈 /stats — live-статистика алертов (WR%, R gross)\n"
+        "   /stats 7d · /stats 30d · /stats last 10\n"
         "⏸ /pause — остановить сканы\n"
         "▶️ /resume — снова сканировать\n"
         "❓ /help — эта справка\n\n"
@@ -3201,6 +3271,9 @@ def handle_telegram_message(msg: dict) -> None:
         return
     if cmd == "/status":
         _tg_send(chat_id, _settings_status_text())
+        return
+    if cmd == "/stats":
+        _tg_send(chat_id, _stats_command_reply(text))
         return
     if cmd == "/pause":
         _ask_confirm(chat_id, "pause", "Поставить бота на <b>паузу</b>?")
@@ -3833,6 +3906,7 @@ def run_bot() -> None:
     print("=== BingX бот: SMS + Breakout + Telegram-управление ===")
     # Один раз при старте процесса; повторный вызов load не сбрасывает _state
     _alert_memory.load_alert_memory()
+    _alert_stats.load_alert_log()
     settings = load_bot_settings()
     boot_tfs = normalize_signal_tfs(settings["signal_tfs"])
     print(

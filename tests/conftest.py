@@ -40,6 +40,25 @@ def _isolate_alert_memory(tmp_path, monkeypatch, request):
     am.reset_alert_memory_for_tests()
 
 
+@pytest.fixture(autouse=True)
+def _isolate_alert_stats(tmp_path, monkeypatch, request):
+    """Скан-тесты не читают/пишут data/alert_log.json."""
+    mod = getattr(request, "module", None)
+    name = getattr(mod, "__name__", "") or ""
+    if name.endswith("test_alert_stats"):
+        yield
+        return
+    import alert_stats as astats
+
+    path = tmp_path / "alert_log.json"
+    monkeypatch.setattr(astats, "ALERT_LOG_PATH", path)
+    monkeypatch.setattr(astats, "DATA_DIR", tmp_path)
+    astats.reset_alert_log_for_tests()
+    astats.load_alert_log(path)
+    yield
+    astats.reset_alert_log_for_tests()
+
+
 def reset_isolated_alert_memory() -> None:
     """Сброс антиспама между повторными scan в одном тесте."""
     import alert_memory as am

@@ -282,6 +282,7 @@ def test_bot_menu_commands_include_pivots_and_modes():
     cmds = {c["command"] for c in bs.BOT_MENU_COMMANDS}
     assert {
         "status",
+        "stats",
         "pause",
         "resume",
         "mode_1h",
@@ -309,7 +310,7 @@ def test_bot_menu_commands_include_pivots_and_modes():
     } <= cmds
     # визуальные подсказки в description
     assert all(
-        any(ch in c["description"] for ch in "📊⏸▶️⏱🎯⚠️📨🚀📐💰🛡⚖️🧱🚧🌅📏🔥🌐❓")
+        any(ch in c["description"] for ch in "📊📈⏸▶️⏱🎯⚠️📨🚀📐💰🛡⚖️🧱🚧🌅📏🔥🌐❓")
         for c in bs.BOT_MENU_COMMANDS
     )
 

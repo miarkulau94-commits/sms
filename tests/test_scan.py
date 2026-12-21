@@ -296,10 +296,15 @@ def test_scan_after_alert_skips_same_coin(monkeypatch, capsys):
     capsys.readouterr()
     with patch("bingx_scanner.get_all_usdt_futures", return_value=["BTC/USDT:USDT"]), patch(
         "bingx_scanner.update_data"
-    ) as upd, patch("bingx_scanner.rate_limit_sleep"):
+    ) as upd, patch("bingx_scanner.rate_limit_sleep"), patch(
+        "bingx_scanner.find_sms_signals"
+    ) as find_sms:
         bs.scan_all_markets(MagicMock())
-    upd.assert_not_called()
+    # stats refresh может дернуть update_data для open-алерта;
+    # сам поиск по монете не идёт из-за anti-spam
+    find_sms.assert_not_called()
     assert "[skip] alert anti-spam" in capsys.readouterr().out
+    assert upd.call_count <= 3  # 1h/4h/1d stats refresh max
 
 
 def test_status_text_survives_broken_alert_memory(monkeypatch):
@@ -313,3 +318,74 @@ def test_status_text_survives_broken_alert_memory(monkeypatch):
     monkeypatch.setattr(bs, "seconds_until_next_selected_candles", lambda *_a, **_k: 120.0)
     st = bs._settings_status_text()
     assert "Alert memory:" in st
+
+
+def test_scan_calls_update_outcomes_at_start(monkeypatch, capsys):
+    called = {}
+
+    def fake_update(**kwargs):
+        called["refresh_fn"] = kwargs.get("refresh_fn")
+        return {"updated": 0, "tp": 0, "sl": 0, "expired": 0}
+
+    monkeypatch.setattr(bs._alert_stats, "update_outcomes", fake_update)
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=[]), patch(
+        "bingx_scanner.rate_limit_sleep"
+    ):
+        bs.scan_all_markets(MagicMock())
+    assert callable(called.get("refresh_fn"))
+    assert "[info] stats: updated 0 open" in capsys.readouterr().out
+
+
+def test_scan_logs_alert_after_successful_send(monkeypatch):
+    df = make_ohlcv(n=60)
+    px = float(df["close"].iloc[-1])
+    sig = {
+        "symbol": "BTC/USDT:USDT",
+        "signal_type": "SMS",
+        "direction": "bullish",
+        "entry": px,
+        "stop": px * 0.99,
+        "tp": px * 1.01,
+        "timestamp": df["timestamp"].iloc[-1],
+        "volume": 1.0,
+        "timeframe": "1h",
+    }
+    monkeypatch.setattr(
+        bs,
+        "load_bot_settings",
+        lambda: {
+            "paused": False,
+            "signal_tfs": ["1h"],
+            "alert_filter": "sniper_sms",
+            "universe_mode": "all",
+            "sniper_sms_only": True,
+        },
+    )
+    logged = []
+
+    def capture_log(payload, **_k):
+        logged.append(payload)
+        return {"id": "x", **payload, "status": "open"}
+
+    monkeypatch.setattr(bs._alert_stats, "log_alert", capture_log)
+    monkeypatch.setattr(
+        bs._alert_stats,
+        "update_outcomes",
+        lambda **_k: {"updated": 0, "tp": 0, "sl": 0, "expired": 0},
+    )
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=["BTC/USDT:USDT"]), patch(
+        "bingx_scanner.update_data", return_value=df
+    ), patch("bingx_scanner.find_sms_signals", return_value=[sig]), patch(
+        "bingx_scanner.find_breaker_signals", return_value=[]
+    ), patch("bingx_scanner.get_trend", return_value="bullish"), patch(
+        "bingx_scanner.fetch_last_price", return_value=px
+    ), patch("bingx_scanner.send_telegram_alert", return_value=True), patch(
+        "bingx_scanner.rate_limit_sleep"
+    ):
+        bs.scan_all_markets(MagicMock())
+    assert len(logged) == 1
+    assert logged[0]["symbol"] == "BTC/USDT:USDT"
+    assert logged[0]["tf"] == "1h"
+    assert logged[0]["alert_filter"] == "sniper_sms"
+    assert logged[0]["universe_mode"] == "all"
+    assert logged[0]["entry"] == px
