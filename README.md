@@ -4,6 +4,20 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 
 Репозиторий: https://github.com/miarkulau94-commits/sms
 
+## Key Numbers
+
+- **1155** пар с локальными CSV (USDT-M).
+- **4723** SMS-сделки на 1h: WR **50.31%**, expectancy **0.382 R**, P&L **$4,986**.
+- **341** unit-тест (`pytest -q`).
+- **4** бэктест-эксперимента задокументированы в [RESEARCH_REPORT.md](RESEARCH_REPORT.md).
+- Production-ready: pause cache, антиспам, backoff **2→4→8**, retry `RequestTimeout`.
+
+## Why This Bot Is Different
+
+- Честный research: проверены 4 фильтра, все отвергнуты цифрами — см. [RESEARCH_REPORT.md](RESEARCH_REPORT.md).
+- Anti-overfitting: дефолты не подгонялись под лучший локальный срез.
+- Полная прозрачность: методика, данные и результаты открыты в отчёте.
+
 ## Что делает бот
 
 | Сигнал | Суть |
@@ -205,6 +219,10 @@ pytest -q
 | Pause cache 109415 | `test_pause_cache.py`, `test_scan.py` |
 | Universe top200 CMC | `test_universe.py` |
 | Антиспам `alert_memory.json` | `test_alert_memory.py`, `test_scan.py` |
+
+## Research & Validation
+
+We tested 4 major hypotheses on 1155 pairs and 4723+ trades: S/R filter, 1W trend, wick strong-only, pivot 10–15. All were rejected — see [RESEARCH_REPORT.md](RESEARCH_REPORT.md).
 
 ## Индикатор TradingView
 
