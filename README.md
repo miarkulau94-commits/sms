@@ -345,3 +345,7 @@ requirements.txt
 - Дневные барьеры TP: `USE_TP_BARRIERS` / `MIN_RR_FACT` / `TP_BARRIER_BUFFER`; Day Open опционально (`USE_DAY_OPEN_BARRIER=false`); команды `/tp_barriers`, `/day_open_barrier`, `/min_rr`, `/tp_buf`  
 - отчёты бэктеста (`тест стратегии/backtest_results*`) локальные — в git не кладём без команды  
 
+## License
+
+This project is licensed under a proprietary license. See [LICENSE](LICENSE) for details.
+
