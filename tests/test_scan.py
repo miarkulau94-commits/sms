@@ -325,7 +325,7 @@ def test_scan_calls_update_outcomes_at_start(monkeypatch, capsys):
 
     def fake_update(**kwargs):
         called["refresh_fn"] = kwargs.get("refresh_fn")
-        return {"updated": 0, "tp": 0, "sl": 0, "expired": 0}
+        return {"updated": 0, "tp": 0, "sl": 0, "expired": 0, "no_fill": 0}
 
     monkeypatch.setattr(bs._alert_stats, "update_outcomes", fake_update)
     with patch("bingx_scanner.get_all_usdt_futures", return_value=[]), patch(
@@ -333,7 +333,23 @@ def test_scan_calls_update_outcomes_at_start(monkeypatch, capsys):
     ):
         bs.scan_all_markets(MagicMock())
     assert callable(called.get("refresh_fn"))
-    assert "[info] stats: updated 0 open" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "[info] stats: updated 0 open" in out
+    assert "0 no_fill" in out
+
+
+def test_scan_stats_log_includes_no_fill(monkeypatch, capsys):
+    monkeypatch.setattr(
+        bs._alert_stats,
+        "update_outcomes",
+        lambda **_k: {"updated": 2, "tp": 1, "sl": 0, "expired": 0, "no_fill": 1},
+    )
+    with patch("bingx_scanner.get_all_usdt_futures", return_value=[]), patch(
+        "bingx_scanner.rate_limit_sleep"
+    ):
+        bs.scan_all_markets(MagicMock())
+    out = capsys.readouterr().out
+    assert "[info] stats: updated 2 open (1 TP, 0 SL, 0 expired, 1 no_fill)" in out
 
 
 def test_scan_logs_alert_after_successful_send(monkeypatch):
@@ -371,7 +387,7 @@ def test_scan_logs_alert_after_successful_send(monkeypatch):
     monkeypatch.setattr(
         bs._alert_stats,
         "update_outcomes",
-        lambda **_k: {"updated": 0, "tp": 0, "sl": 0, "expired": 0},
+        lambda **_k: {"updated": 0, "tp": 0, "sl": 0, "expired": 0, "no_fill": 0},
     )
     with patch("bingx_scanner.get_all_usdt_futures", return_value=["BTC/USDT:USDT"]), patch(
         "bingx_scanner.update_data", return_value=df

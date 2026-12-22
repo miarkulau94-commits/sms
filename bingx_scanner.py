@@ -2036,7 +2036,8 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
         print(
             f"[info] stats: updated {stats_res['updated']} open "
             f"({stats_res['tp']} TP, {stats_res['sl']} SL, "
-            f"{stats_res['expired']} expired)"
+            f"{stats_res['expired']} expired, "
+            f"{int(stats_res.get('no_fill', 0))} no_fill)"
         )
     except Exception as exc:
         print(f"[warn] stats update_outcomes: {exc}")

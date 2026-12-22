@@ -1,8 +1,9 @@
 """
-Live-статистика алертов: лог в data/alert_log.json, исходы TP/SL/expired по CSV.
+Live-статистика алертов: лог в data/alert_log.json, исходы TP/SL/expired/no_fill по CSV.
 
 Не импортирует bingx_scanner (циклический импорт). refresh CSV — через refresh_fn.
 R gross: fee/slippage не учитываются. P&L в $ не считается.
+Вход: касание entry после created_at_ms (long low<=entry, short high>=entry).
 """
 
 from __future__ import annotations
@@ -36,6 +37,9 @@ STATUS_OPEN = "open"
 STATUS_TP = "hit_tp"
 STATUS_SL = "hit_sl"
 STATUS_EXPIRED = "expired"
+STATUS_NO_FILL = "no_fill"
+KNOWN_STATUSES = {STATUS_OPEN, STATUS_TP, STATUS_SL, STATUS_EXPIRED, STATUS_NO_FILL}
+# R / expectancy: только исполненный вход. no_fill не входит.
 CLOSED_STATUSES = {STATUS_TP, STATUS_SL, STATUS_EXPIRED}
 
 R_GROSS_NOTE = "* R gross, fees/slippage not included"
@@ -93,7 +97,7 @@ def _normalize_record(raw: Any) -> dict[str, Any] | None:
     except (TypeError, ValueError):
         return None
     status = str(raw.get("status") or STATUS_OPEN)
-    if status not in {STATUS_OPEN, STATUS_TP, STATUS_SL, STATUS_EXPIRED}:
+    if status not in KNOWN_STATUSES:
         status = STATUS_OPEN
     out: dict[str, Any] = {
         "id": str(raw.get("id") or f"unknown_{created}"),
@@ -307,14 +311,33 @@ def _bars_after_alert(df: pd.DataFrame, created_at_ms: int) -> pd.DataFrame:
     return df.loc[df["ts_ms"] > int(created_at_ms)].reset_index(drop=True)
 
 
+def _bar_touches_entry(is_long: bool, row: pd.Series, entry: float) -> bool:
+    if is_long:
+        return float(row["low"]) <= float(entry)
+    return float(row["high"]) >= float(entry)
+
+
+def _bar_tp_sl_hits(
+    is_long: bool, row: pd.Series, sl: float, tp: float
+) -> tuple[bool, bool]:
+    hi = float(row["high"])
+    lo = float(row["low"])
+    if is_long:
+        return hi >= float(tp), lo <= float(sl)
+    return lo <= float(tp), hi >= float(sl)
+
+
 def _resolve_outcome_on_bars(
     alert: dict[str, Any],
     bars: pd.DataFrame,
 ) -> dict[str, Any] | None:
     """
-    Проход по барам после алерта.
-    На одной свече TP и SL → hit_sl (консервативно).
-    Если баров < expiry — None (ещё open).
+    Бары строго после created_at_ms.
+    Fill: long low<=entry / short high>=entry в первых N барах (N=STATS_EXPIRY_BARS).
+    Нет касания и баров < N → None (open). Нет касания за N баров → no_fill.
+    После fill: TP/SL на барах entry_bar .. entry_bar+N-1 (бар входа включён).
+    На одной свече TP и SL → hit_sl. После fill баров < N и нет TP/SL → open.
+    Early-cancel по TP/SL до fill нет.
     """
     tf = str(alert.get("tf") or "")
     expiry_n = int(STATS_EXPIRY_BARS.get(tf, 24))
@@ -323,22 +346,32 @@ def _resolve_outcome_on_bars(
     sl = float(alert["sl"])
     tp = float(alert["tp"])
     is_long = direction in {"bullish", "long"}
+    n_bars = int(len(bars))
 
-    for i, row in bars.iterrows():
-        if int(i) >= expiry_n:
+    fill_idx: int | None = None
+    wait_end = min(n_bars, expiry_n)
+    for i in range(wait_end):
+        if _bar_touches_entry(is_long, bars.iloc[i], entry):
+            fill_idx = i
             break
-        hi = float(row["high"])
-        lo = float(row["low"])
-        close = float(row["close"])
+
+    if fill_idx is None:
+        if n_bars < expiry_n:
+            return None
+        last_wait = bars.iloc[expiry_n - 1]
+        return {
+            "status": STATUS_NO_FILL,
+            "closed_at_ms": int(last_wait["ts_ms"]),
+            "exit_price": None,
+            "r_multiple": None,
+        }
+
+    hold_end = fill_idx + expiry_n
+    check_end = min(n_bars, hold_end)
+    for i in range(fill_idx, check_end):
+        row = bars.iloc[i]
         ts_ms = int(row["ts_ms"])
-        hit_tp = False
-        hit_sl = False
-        if is_long:
-            hit_tp = hi >= tp
-            hit_sl = lo <= sl
-        else:
-            hit_tp = lo <= tp
-            hit_sl = hi >= sl
+        hit_tp, hit_sl = _bar_tp_sl_hits(is_long, row, sl, tp)
         if hit_tp and hit_sl:
             return {
                 "status": STATUS_SL,
@@ -362,10 +395,10 @@ def _resolve_outcome_on_bars(
                 "r_multiple": -1.0 if r is None else float(r),
             }
 
-    if len(bars) < expiry_n:
+    if n_bars - fill_idx < expiry_n:
         return None
 
-    last = bars.iloc[expiry_n - 1]
+    last = bars.iloc[fill_idx + expiry_n - 1]
     close = float(last["close"])
     r = _r_multiple(direction=direction, entry=entry, sl=sl, exit_price=close)
     return {
@@ -416,6 +449,7 @@ def update_outcomes(
     n_tp = 0
     n_sl = 0
     n_exp = 0
+    n_nf = 0
     changed = False
 
     for rec in snapshot:
@@ -453,10 +487,18 @@ def update_outcomes(
             n_sl += 1
         elif outcome["status"] == STATUS_EXPIRED:
             n_exp += 1
+        elif outcome["status"] == STATUS_NO_FILL:
+            n_nf += 1
 
     if changed:
         save_alert_log(snapshot, path=path)
-    return {"updated": updated, "tp": n_tp, "sl": n_sl, "expired": n_exp}
+    return {
+        "updated": updated,
+        "tp": n_tp,
+        "sl": n_sl,
+        "expired": n_exp,
+        "no_fill": n_nf,
+    }
 
 
 def _period_start_ms(period: str | None, now_ms: int) -> int | None:
@@ -506,6 +548,7 @@ def _agg(records: list[dict[str, Any]]) -> dict[str, Any]:
     sl = sum(1 for r in records if r.get("status") == STATUS_SL)
     opened = sum(1 for r in records if r.get("status") == STATUS_OPEN)
     expired = sum(1 for r in records if r.get("status") == STATUS_EXPIRED)
+    no_fill = sum(1 for r in records if r.get("status") == STATUS_NO_FILL)
     closed_for_wr = tp + sl
     wr = (tp / closed_for_wr * 100.0) if closed_for_wr else 0.0
     rs: list[float] = []
@@ -517,14 +560,19 @@ def _agg(records: list[dict[str, Any]]) -> dict[str, Any]:
         except (TypeError, ValueError, KeyError):
             continue
     expectancy = (sum(rs) / len(rs)) if rs else 0.0
+    filled = tp + sl + expired
+    fill_denom = filled + no_fill
+    fill_rate = (filled / fill_denom * 100.0) if fill_denom else None
     return {
         "total": len(records),
         "tp": tp,
         "sl": sl,
         "open": opened,
         "expired": expired,
+        "no_fill": no_fill,
         "wr": wr,
         "expectancy": expectancy,
+        "fill_rate": fill_rate,
     }
 
 
@@ -593,10 +641,16 @@ def _fmt_pct(val: float) -> str:
     return f"{val:.1f}%"
 
 
+def _fmt_fill_rate(val: float | None) -> str:
+    if val is None:
+        return "n/a"
+    return f"{val:.1f}%"
+
+
 def _fmt_line_agg(label: str, agg: dict[str, Any]) -> str:
     return (
         f"{label}: n={agg['total']} TP={agg['tp']} SL={agg['sl']} "
-        f"open={agg['open']} exp={agg['expired']} "
+        f"open={agg['open']} exp={agg['expired']} nf={agg.get('no_fill', 0)} "
         f"WR={_fmt_pct(agg['wr'])} E={_fmt_r(agg['expectancy'])}"
     )
 
@@ -616,9 +670,13 @@ def format_stats(
         f"<b>{title}</b>",
         (
             f"Alerts: {stats['total']} | TP: {stats['tp']} | SL: {stats['sl']} | "
-            f"Open: {stats['open']} | Expired: {stats['expired']}"
+            f"Open: {stats['open']} | Expired: {stats['expired']} | "
+            f"No-fill: {stats['no_fill']}"
         ),
-        f"WR: {_fmt_pct(stats['wr'])} | Expectancy: {_fmt_r(stats['expectancy'])}",
+        (
+            f"WR: {_fmt_pct(stats['wr'])} | Expectancy: {_fmt_r(stats['expectancy'])} | "
+            f"Fill rate: {_fmt_fill_rate(stats.get('fill_rate'))}"
+        ),
         html.escape(R_GROSS_NOTE),
     ]
     if stats["by_tf"]:

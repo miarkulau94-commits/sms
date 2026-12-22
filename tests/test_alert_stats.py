@@ -214,7 +214,8 @@ def test_update_outcomes_short_tp_and_same_bar_prefers_sl(_isolate_log, tmp_path
         path=path,
     )
     csv_a = tmp_path / "AAA_USDT_USDT_4h.csv"
-    _write_csv(csv_a, [_bar(created + 4 * 3_600_000, 99, 79, 81)])
+    # short fill: high >= entry 100; TP: low <= 80
+    _write_csv(csv_a, [_bar(created + 4 * 3_600_000, 101, 79, 81)])
     astats.update_outcomes(
         path=path,
         csv_path_fn=lambda s, t: csv_a if "AAA" in s else tmp_path / "x.csv",
@@ -278,6 +279,7 @@ def test_update_outcomes_expired_signed_r(_isolate_log, tmp_path, monkeypatch):
     _write_csv(
         csv_path,
         [
+            # fill long: low <= entry 100
             _bar(created + 3_600_000, 105, 95, 102),
             _bar(created + 2 * 3_600_000, 108, 96, 104),
         ],
@@ -538,11 +540,323 @@ def test_format_stats_contains_note_and_breakdowns(_isolate_log):
     text = astats.format_stats(path=path, now_ms=now)
     assert "WR:" in text
     assert "Expectancy:" in text
+    assert "No-fill:" in text
+    assert "Fill rate:" in text
     assert astats.R_GROSS_NOTE in text or "R gross" in text
     assert "By TF" in text
     assert "By type" in text
     assert "By mode" in text
+    assert "nf=" in text
 
     last = astats.format_stats_last(10, path=path, now_ms=now)
     assert "Last" in last
     assert "T0/USDT:USDT" in last or "T0" in last
+
+
+def _log_open(path, **kwargs):
+    payload = {
+        "symbol": "BTC/USDT:USDT",
+        "tf": "1h",
+        "direction": "bullish",
+        "entry": 100.0,
+        "sl": 90.0,
+        "tp": 120.0,
+        "created_at_ms": 1_700_000_000_000,
+        "type": "SMS",
+        "alert_filter": "sniper_sms",
+        "universe_mode": "all",
+    }
+    payload.update(kwargs)
+    return astats.log_alert(payload, path=path)
+
+
+def test_long_no_fill_after_n_bars(_isolate_log, tmp_path, monkeypatch):
+    path = _isolate_log
+    monkeypatch.setitem(astats.STATS_EXPIRY_BARS, "1h", 2)
+    created = 1_700_000_000_000
+    _log_open(path, created_at_ms=created)
+    csv_path = tmp_path / "BTC_USDT_USDT_1h.csv"
+    _write_csv(
+        csv_path,
+        [
+            # low > entry → нет касания; high >= tp не early-cancel
+            _bar(created + 3_600_000, 125, 101, 120),
+            _bar(created + 2 * 3_600_000, 122, 102, 118),
+        ],
+    )
+    stats = astats.update_outcomes(path=path, csv_path_fn=lambda _s, _t: csv_path)
+    assert stats["updated"] == 1
+    assert stats["no_fill"] == 1
+    assert stats["tp"] == 0
+    rec = astats.load_alert_log(path, force=True)[0]
+    assert rec["status"] == "no_fill"
+    assert rec["r_multiple"] is None
+
+
+def test_long_fill_then_tp(_isolate_log, tmp_path):
+    path = _isolate_log
+    created = 1_700_000_000_000
+    _log_open(path, created_at_ms=created)
+    csv_path = tmp_path / "BTC_USDT_USDT_1h.csv"
+    _write_csv(
+        csv_path,
+        [
+            _bar(created + 3_600_000, 101, 99, 100),  # fill, нет TP/SL
+            _bar(created + 2 * 3_600_000, 121, 100, 120),  # TP
+        ],
+    )
+    astats.update_outcomes(path=path, csv_path_fn=lambda _s, _t: csv_path)
+    rec = astats.load_alert_log(path, force=True)[0]
+    assert rec["status"] == "hit_tp"
+    assert rec["r_multiple"] == pytest.approx(2.0)
+
+
+def test_short_no_fill_after_n_bars(_isolate_log, tmp_path, monkeypatch):
+    path = _isolate_log
+    monkeypatch.setitem(astats.STATS_EXPIRY_BARS, "1h", 2)
+    created = 1_700_000_000_000
+    _log_open(
+        path,
+        created_at_ms=created,
+        direction="bearish",
+        entry=100.0,
+        sl=110.0,
+        tp=80.0,
+    )
+    csv_path = tmp_path / "BTC_USDT_USDT_1h.csv"
+    _write_csv(
+        csv_path,
+        [
+            # high < entry → нет касания; low <= tp не early-cancel
+            _bar(created + 3_600_000, 99, 75, 80),
+            _bar(created + 2 * 3_600_000, 98, 78, 82),
+        ],
+    )
+    astats.update_outcomes(path=path, csv_path_fn=lambda _s, _t: csv_path)
+    rec = astats.load_alert_log(path, force=True)[0]
+    assert rec["status"] == "no_fill"
+    assert rec["r_multiple"] is None
+
+
+def test_short_fill_then_sl(_isolate_log, tmp_path):
+    path = _isolate_log
+    created = 1_700_000_000_000
+    _log_open(
+        path,
+        created_at_ms=created,
+        direction="bearish",
+        entry=100.0,
+        sl=110.0,
+        tp=80.0,
+    )
+    csv_path = tmp_path / "BTC_USDT_USDT_1h.csv"
+    _write_csv(
+        csv_path,
+        [
+            _bar(created + 3_600_000, 101, 95, 99),  # fill
+            _bar(created + 2 * 3_600_000, 111, 96, 108),  # SL
+        ],
+    )
+    astats.update_outcomes(path=path, csv_path_fn=lambda _s, _t: csv_path)
+    rec = astats.load_alert_log(path, force=True)[0]
+    assert rec["status"] == "hit_sl"
+    assert rec["r_multiple"] == pytest.approx(-1.0)
+
+
+def test_entry_bar_tp_sl_and_both_conservative(_isolate_log, tmp_path):
+    path = _isolate_log
+    created = 1_700_000_000_000
+
+    _log_open(path, symbol="TP/USDT:USDT", created_at_ms=created)
+    csv_tp = tmp_path / "TP_USDT_USDT_1h.csv"
+    # fill + TP на баре входа
+    _write_csv(csv_tp, [_bar(created + 3_600_000, 121, 99, 120)])
+
+    astats.update_outcomes(
+        path=path, csv_path_fn=lambda s, t: csv_tp if "TP/" in s else tmp_path / "x.csv"
+    )
+    rec = next(r for r in astats.load_alert_log(path, force=True) if r["symbol"].startswith("TP/"))
+    assert rec["status"] == "hit_tp"
+
+    _log_open(path, symbol="SL/USDT:USDT", created_at_ms=created + 1)
+    csv_sl = tmp_path / "SL_USDT_USDT_1h.csv"
+    # fill + SL на баре входа
+    _write_csv(csv_sl, [_bar(created + 3_600_000, 101, 89, 91)])
+
+    def csv_fn(symbol, _tf):
+        if symbol.startswith("SL/"):
+            return csv_sl
+        if symbol.startswith("TP/"):
+            return csv_tp
+        return tmp_path / "missing.csv"
+
+    astats.update_outcomes(path=path, csv_path_fn=csv_fn)
+    rec_sl = next(r for r in astats.load_alert_log(path, force=True) if r["symbol"].startswith("SL/"))
+    assert rec_sl["status"] == "hit_sl"
+
+    _log_open(path, symbol="BOTH/USDT:USDT", created_at_ms=created + 2)
+    csv_both = tmp_path / "BOTH_USDT_USDT_1h.csv"
+    _write_csv(csv_both, [_bar(created + 3_600_000, 130, 80, 100)])
+
+    def csv_fn2(symbol, _tf):
+        if symbol.startswith("BOTH/"):
+            return csv_both
+        return csv_fn(symbol, _tf)
+
+    astats.update_outcomes(path=path, csv_path_fn=csv_fn2)
+    rec_b = next(
+        r for r in astats.load_alert_log(path, force=True) if r["symbol"].startswith("BOTH/")
+    )
+    assert rec_b["status"] == "hit_sl"
+    assert rec_b["r_multiple"] == pytest.approx(-1.0)
+
+
+def test_expired_after_fill_uses_hold_from_entry(_isolate_log, tmp_path, monkeypatch):
+    path = _isolate_log
+    monkeypatch.setitem(astats.STATS_EXPIRY_BARS, "1h", 2)
+    created = 1_700_000_000_000
+    _log_open(path, created_at_ms=created, tp=150.0)
+    csv_path = tmp_path / "BTC_USDT_USDT_1h.csv"
+    _write_csv(
+        csv_path,
+        [
+            _bar(created + 3_600_000, 101.5, 101, 101.2),  # нет fill
+            _bar(created + 2 * 3_600_000, 102, 99, 101),  # fill на 2-м баре
+            _bar(created + 3 * 3_600_000, 103, 100, 104),  # hold бар 2
+        ],
+    )
+    # hold: entry_bar + 1 бар; close 104 → R = 0.4
+    stats = astats.update_outcomes(path=path, csv_path_fn=lambda _s, _t: csv_path)
+    assert stats["expired"] == 1
+    rec = astats.load_alert_log(path, force=True)[0]
+    assert rec["status"] == "expired"
+    assert rec["r_multiple"] == pytest.approx(0.4)
+
+
+def test_open_until_fill_window_or_hold_complete(_isolate_log, tmp_path, monkeypatch):
+    path = _isolate_log
+    monkeypatch.setitem(astats.STATS_EXPIRY_BARS, "1h", 2)
+    created = 1_700_000_000_000
+    _log_open(path, created_at_ms=created)
+    csv_path = tmp_path / "BTC_USDT_USDT_1h.csv"
+    _write_csv(csv_path, [_bar(created + 3_600_000, 102, 101.5, 101.2)])
+    astats.update_outcomes(path=path, csv_path_fn=lambda _s, _t: csv_path)
+    rec = astats.load_alert_log(path, force=True)[0]
+    assert rec["status"] == "open"
+
+    _write_csv(
+        csv_path,
+        [
+            _bar(created + 3_600_000, 101, 99, 100),  # fill
+        ],
+    )
+    astats.update_outcomes(path=path, csv_path_fn=lambda _s, _t: csv_path)
+    rec = astats.load_alert_log(path, force=True)[0]
+    assert rec["status"] == "open"  # hold 2 бара ещё не закрыт
+
+
+def test_fill_rate_and_wr_ignore_no_fill(_isolate_log):
+    path = _isolate_log
+    now = 1_700_000_000_000
+    rows = [
+        ("A", "hit_tp", 2.0),
+        ("B", "hit_sl", -1.0),
+        ("C", "expired", 0.5),
+        ("D", "no_fill", None),
+        ("E", "open", None),
+    ]
+    for i, (sym, status, r) in enumerate(rows):
+        _log_open(path, symbol=f"{sym}/USDT:USDT", created_at_ms=now - i)
+    with astats._lock:
+        for rec in astats._state:
+            base = rec["symbol"].split("/")[0]
+            for sym, status, r in rows:
+                if base == sym:
+                    rec["status"] = status
+                    rec["r_multiple"] = r
+                    if status != "open":
+                        rec["closed_at_ms"] = now
+                        rec["exit_price"] = None if status == "no_fill" else 11.0
+        snap = [dict(x) for x in astats._state]
+    astats.save_alert_log(snap, path=path)
+
+    stats = astats.get_stats(path=path, now_ms=now)
+    assert stats["no_fill"] == 1
+    assert stats["wr"] == pytest.approx(50.0)
+    assert stats["expectancy"] == pytest.approx(0.5)
+    # filled=3, no_fill=1 → 75%
+    assert stats["fill_rate"] == pytest.approx(75.0)
+
+    text = astats.format_stats(path=path, now_ms=now)
+    assert "No-fill: 1" in text
+    assert "Fill rate: 75.0%" in text
+    assert "WR: 50.0%" in text
+
+
+def test_fill_rate_na_when_nothing_resolved(_isolate_log):
+    path = _isolate_log
+    _log_open(path)
+    stats = astats.get_stats(path=path)
+    assert stats["open"] == 1
+    assert stats["fill_rate"] is None
+    text = astats.format_stats(path=path)
+    assert "Fill rate: n/a" in text
+
+
+def test_old_records_without_no_fill_do_not_crash(_isolate_log):
+    path = _isolate_log
+    path.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "old_1",
+                    "symbol": "OLD/USDT:USDT",
+                    "tf": "1h",
+                    "direction": "bullish",
+                    "entry": 100.0,
+                    "sl": 90.0,
+                    "tp": 120.0,
+                    "created_at_ms": 1_700_000_000_000,
+                    "type": "SMS",
+                    "status": "hit_tp",
+                    "r_multiple": 2.0,
+                    "exit_price": 120.0,
+                    "closed_at_ms": 1_700_000_100_000,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    astats.reset_alert_log_for_tests()
+    loaded = astats.load_alert_log(path)
+    assert len(loaded) == 1
+    assert loaded[0]["status"] == "hit_tp"
+    stats = astats.get_stats(path=path)
+    assert stats["tp"] == 1
+    assert stats["no_fill"] == 0
+    assert stats["fill_rate"] == pytest.approx(100.0)
+    text = astats.format_stats(path=path)
+    assert "No-fill: 0" in text
+    last = astats.format_stats_last(5, path=path)
+    assert "OLD/USDT:USDT" in last
+
+
+def test_prune_treats_no_fill_as_closed(_isolate_log, monkeypatch):
+    path = _isolate_log
+    monkeypatch.setattr(astats, "MAX_ALERT_LOG", 3)
+    for i in range(3):
+        _log_open(path, symbol=f"N{i}/USDT:USDT", created_at_ms=1_000 + i)
+    with astats._lock:
+        for rec in astats._state:
+            rec["status"] = "no_fill"
+            rec["r_multiple"] = None
+            rec["closed_at_ms"] = rec["created_at_ms"] + 1
+        snap = [dict(r) for r in astats._state]
+    astats.save_alert_log(snap, path=path)
+    _log_open(path, symbol="OPEN/USDT:USDT", created_at_ms=9_000)
+    loaded = astats.load_alert_log(path, force=True)
+    assert len(loaded) == 3
+    assert any(r["status"] == "open" for r in loaded)
+    assert sum(1 for r in loaded if r["status"] == "no_fill") == 2
+    rec_nf = next(r for r in loaded if r["status"] == "no_fill")
+    assert rec_nf["status"] == "no_fill"  # normalize не сбросил в open

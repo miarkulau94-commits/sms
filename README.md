@@ -317,16 +317,19 @@ requirements.txt
 
 ## Live stats (alert_log.json)
 
-Live-учёт алертов после отправки в Telegram: исходы TP/SL/expired по CSV, команда `/stats`.  
+Live-учёт алертов после отправки в Telegram: исходы TP/SL/expired/`no_fill` по CSV, команда `/stats`.  
 `/status` **не** менялся (статус настроек отдельно).
 
 - **Модуль:** `alert_stats.py`. Файл: `data/alert_log.json` (**не в git**). При старте `load_alert_log()`; в начале каждого скана (после prune, до цикла по монетам) — `update_outcomes(refresh_fn=update_data)`.  
 - **`log_alert`** после успешного `send_telegram_alert` + `mark_alert_sent`: `symbol`, `tf`, `direction`, `entry`, `sl`, `tp`, `type`, `wick`, `funding`, `alert_filter`, `universe_mode` (те же, что при отправке; дефолт `sniper_sms` / `all`), `created_at_ms`, `id = symbol_tf_created_at_ms`.  
-- **`update_outcomes`:** только open; refresh → DataFrame (используем) / `None` или exception (оставляем open, не падаем). Свечи **строго после** `created_at_ms`. Expiry: **24 / 18 / 10** баров (1h / 4h / 1d), как в бэктесте. На одной свече TP+SL → **`hit_sl`**. Лимит refresh: **`MAX_OPEN_REFRESH=50`** самых старых open; остальные — в следующем скане. Лог: `[info] stats: updated N open (M TP, K SL, L expired)` — только по обновлённым N.  
-- **Метрики:** WR% = `tp / (tp + sl)`; expectancy = mean R по `tp + sl + expired`.  
+- **Касание entry** (как `--limit-entry` в бэктесте, но бары **строго после** `created_at_ms`): long — `low <= entry`; short — `high >= entry`; окно fill — первые **N** баров (`N = 24/18/10` для 1h/4h/1d). Нет касания и баров `< N` → `open`. Нет касания за N баров → **`no_fill`** (`r_multiple=None`, не входит в WR/expectancy). Early-cancel по TP/SL до fill нет.  
+- **После fill:** TP/SL на барах `entry_bar … entry_bar+N-1` (бар входа включён; оба на одной свече → **`hit_sl`**). Hold не закрыт → `open`. Expired: R от close последнего бара hold.  
+- **`update_outcomes`:** только open; refresh → DataFrame / `None` или exception (open остаётся). Лимит refresh: **`MAX_OPEN_REFRESH=50`**. Лог: `[info] stats: updated N open (M TP, K SL, L expired, X no_fill)`.  
+- **Метрики:** WR% = `tp / (tp + sl)`; expectancy = mean R по `tp + sl + expired` (без `no_fill`); fill rate = `filled / (filled + no_fill)` или **`n/a`**, если знаменатель 0. Open в fill rate не входит.  
 - **\* R gross, fees/slippage not included** — сноска в тексте `/stats` и здесь. P&L в $ не считается.  
-- **`/stats`** (без confirm): общая сводка; `/stats 7d`, `/stats 30d`, `/stats last 10`. Неизвестный аргумент → сводка + подсказка. Breakdown: By TF, By type; By mode — только если режимов (`alert_filter` / `universe_mode`) **>1**.  
-- **Prune при save:** если записей >1000 — удалять старые **closed**; **open не трогать**. Если open >1000 — prune не делаем.
+- **`/stats`** (без confirm): `Alerts: N | TP | SL | Open | Expired | No-fill`; `WR | Expectancy | Fill rate`; `/stats 7d`, `/stats 30d`, `/stats last 10`. Неизвестный аргумент → сводка + подсказка. By TF включает `nf=`; By type; By mode — только если режимов **>1**.  
+- **Старые записи** без `no_fill` не падают. Сброс `alert_log.json` — **вручную** (`mv` + restart), не в коде.  
+- **Prune при save:** если записей >1000 — удалять старые **closed** (включая `no_fill`); **open не трогать**. Если open >1000 — prune не делаем.
 
 ## Антиспам (alert_memory.json)
 
