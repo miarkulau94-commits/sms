@@ -538,19 +538,23 @@ def test_format_stats_contains_note_and_breakdowns(_isolate_log):
     astats.save_alert_log(snap, path=path)
 
     text = astats.format_stats(path=path, now_ms=now)
+    assert "📊 Live stats · всё время" in text
+    assert "Сигналов:" in text
     assert "WR:" in text
-    assert "Expectancy:" in text
-    assert "No-fill:" in text
-    assert "Fill rate:" in text
+    assert "E:" in text
+    assert "Fill:" in text
     assert astats.R_GROSS_NOTE in text or "R gross" in text
-    assert "By TF" in text
-    assert "By type" in text
-    assert "By mode" in text
-    assert "nf=" in text
+    assert "По ТФ" in text
+    assert "По типу" in text  # SMS + Breakout
+    assert "По фильтру алертов" in text
+    assert "По вселенной" in text
+    assert "By mode" not in text
+    assert "n=" not in text
 
     last = astats.format_stats_last(10, path=path, now_ms=now)
-    assert "Last" in last
-    assert "T0/USDT:USDT" in last or "T0" in last
+    assert "Последние" in last
+    assert "T0" in last
+    assert "TP" in last
 
 
 def _log_open(path, **kwargs):
@@ -789,8 +793,9 @@ def test_fill_rate_and_wr_ignore_no_fill(_isolate_log):
 
     text = astats.format_stats(path=path, now_ms=now)
     assert "No-fill: 1" in text
-    assert "Fill rate: 75.0%" in text
+    assert "Fill: 75" in text
     assert "WR: 50.0%" in text
+    assert "E:" in text
 
 
 def test_fill_rate_na_when_nothing_resolved(_isolate_log):
@@ -800,7 +805,8 @@ def test_fill_rate_na_when_nothing_resolved(_isolate_log):
     assert stats["open"] == 1
     assert stats["fill_rate"] is None
     text = astats.format_stats(path=path)
-    assert "Fill rate: n/a" in text
+    assert "Fill: n/a" in text
+    assert "No-fill:" not in text
 
 
 def test_old_records_without_no_fill_do_not_crash(_isolate_log):
@@ -836,9 +842,13 @@ def test_old_records_without_no_fill_do_not_crash(_isolate_log):
     assert stats["no_fill"] == 0
     assert stats["fill_rate"] == pytest.approx(100.0)
     text = astats.format_stats(path=path)
-    assert "No-fill: 0" in text
+    assert "No-fill:" not in text
+    assert "Fill:" in text
+    assert "По типу" not in text  # один тип SMS
     last = astats.format_stats_last(5, path=path)
-    assert "OLD/USDT:USDT" in last
+    assert "OLD" in last
+    assert "TP" in last
+    assert "↑" in last
 
 
 def test_prune_treats_no_fill_as_closed(_isolate_log, monkeypatch):

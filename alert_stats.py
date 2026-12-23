@@ -42,7 +42,7 @@ KNOWN_STATUSES = {STATUS_OPEN, STATUS_TP, STATUS_SL, STATUS_EXPIRED, STATUS_NO_F
 # R / expectancy: только исполненный вход. no_fill не входит.
 CLOSED_STATUSES = {STATUS_TP, STATUS_SL, STATUS_EXPIRED}
 
-R_GROSS_NOTE = "* R gross, fees/slippage not included"
+R_GROSS_NOTE = "* R gross, без комиссий и проскальзывания"
 
 _lock = threading.Lock()
 _state: list[dict[str, Any]] = []
@@ -634,7 +634,7 @@ def get_stats(
 
 
 def _fmt_r(val: float) -> str:
-    return f"{val:+.3f}R"
+    return f"{val:+.2f}R"
 
 
 def _fmt_pct(val: float) -> str:
@@ -644,15 +644,64 @@ def _fmt_pct(val: float) -> str:
 def _fmt_fill_rate(val: float | None) -> str:
     if val is None:
         return "n/a"
-    return f"{val:.1f}%"
+    return f"{val:.0f}%" if abs(val - round(val)) < 1e-9 else f"{val:.1f}%"
+
+
+def _period_label(period: str | None) -> str:
+    key = str(period or "").strip().lower()
+    if key == "7d":
+        return "7 дней"
+    if key == "30d":
+        return "30 дней"
+    return "всё время"
+
+
+def _fmt_counts_line(agg: dict[str, Any]) -> str:
+    parts = [
+        f"✅ TP: {agg['tp']}",
+        f"❌ SL: {agg['sl']}",
+        f"⏳ Open: {agg['open']}",
+    ]
+    if int(agg.get("expired") or 0) > 0:
+        parts.append(f"⏰ Exp: {agg['expired']}")
+    if int(agg.get("no_fill") or 0) > 0:
+        parts.append(f"🚫 No-fill: {agg['no_fill']}")
+    return " | ".join(parts)
 
 
 def _fmt_line_agg(label: str, agg: dict[str, Any]) -> str:
+    """Компактная строка разреза: TF / type / filter."""
+    bits = [f"TP {agg['tp']}", f"SL {agg['sl']}", f"Open {agg['open']}"]
+    if int(agg.get("expired") or 0) > 0:
+        bits.append(f"Exp {agg['expired']}")
+    if int(agg.get("no_fill") or 0) > 0:
+        bits.append(f"No-fill {agg['no_fill']}")
     return (
-        f"{label}: n={agg['total']} TP={agg['tp']} SL={agg['sl']} "
-        f"open={agg['open']} exp={agg['expired']} nf={agg.get('no_fill', 0)} "
-        f"WR={_fmt_pct(agg['wr'])} E={_fmt_r(agg['expectancy'])}"
+        f"{label} ({agg['total']}): {' · '.join(bits)} | "
+        f"WR {_fmt_pct(agg['wr'])} · E {_fmt_r(agg['expectancy'])}"
     )
+
+
+def _fmt_mode_line(label: str, agg: dict[str, Any]) -> str:
+    return (
+        f"{label} ({agg['total']}): "
+        f"WR {_fmt_pct(agg['wr'])} · E {_fmt_r(agg['expectancy'])}"
+    )
+
+
+def _group_aggs(
+    records: list[dict[str, Any]], key: str
+) -> dict[str, dict[str, Any]]:
+    values = sorted(
+        {str(r.get(key) or "") for r in records if str(r.get(key) or "")}
+    )
+    if len(values) <= 1:
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    for val in values:
+        subset = [r for r in records if str(r.get(key) or "") == val]
+        out[val] = _agg(subset)
+    return out
 
 
 def format_stats(
@@ -663,41 +712,82 @@ def format_stats(
     now_ms: int | None = None,
 ) -> str:
     stats = get_stats(period=period, path=path, now_ms=now_ms)
-    title = "Live stats"
-    if period:
-        title += f" ({html.escape(str(period))})"
+    _ensure_loaded(path)
+    with _lock:
+        all_recs = [dict(r) for r in _state]
+    filtered = _filter_records(all_recs, period=period, now_ms=now_ms)
+
+    title = f"📊 Live stats · {_period_label(period)}"
     lines = [
-        f"<b>{title}</b>",
+        f"<b>{html.escape(title)}</b>",
+        "",
+        f"Сигналов: {stats['total']}",
+        _fmt_counts_line(stats),
         (
-            f"Alerts: {stats['total']} | TP: {stats['tp']} | SL: {stats['sl']} | "
-            f"Open: {stats['open']} | Expired: {stats['expired']} | "
-            f"No-fill: {stats['no_fill']}"
-        ),
-        (
-            f"WR: {_fmt_pct(stats['wr'])} | Expectancy: {_fmt_r(stats['expectancy'])} | "
-            f"Fill rate: {_fmt_fill_rate(stats.get('fill_rate'))}"
+            f"WR: {_fmt_pct(stats['wr'])} | E: {_fmt_r(stats['expectancy'])} | "
+            f"Fill: {_fmt_fill_rate(stats.get('fill_rate'))}"
         ),
         html.escape(R_GROSS_NOTE),
     ]
     if stats["by_tf"]:
         lines.append("")
-        lines.append("<b>By TF</b>")
+        lines.append("<b>По ТФ</b>")
         for key, agg in stats["by_tf"].items():
             lines.append(html.escape(_fmt_line_agg(key, agg)))
-    if stats["by_type"]:
+    if len(stats.get("by_type") or {}) > 1:
         lines.append("")
-        lines.append("<b>By type</b>")
+        lines.append("<b>По типу</b>")
         for key, agg in stats["by_type"].items():
             lines.append(html.escape(_fmt_line_agg(key, agg)))
-    if stats["by_mode"]:
+    by_filter = _group_aggs(filtered, "alert_filter")
+    if by_filter:
         lines.append("")
-        lines.append("<b>By mode</b>")
-        for key, agg in stats["by_mode"].items():
-            lines.append(html.escape(_fmt_line_agg(key, agg)))
+        lines.append("<b>По фильтру алертов</b>")
+        for key, agg in by_filter.items():
+            lines.append(html.escape(_fmt_mode_line(key, agg)))
+    by_universe = _group_aggs(filtered, "universe_mode")
+    if by_universe:
+        lines.append("")
+        lines.append("<b>По вселенной</b>")
+        for key, agg in by_universe.items():
+            lines.append(html.escape(_fmt_mode_line(key, agg)))
     if last_n is not None and last_n > 0:
         lines.append("")
         lines.append(format_stats_last(last_n, path=path, period=period, now_ms=now_ms))
     return "\n".join(lines)
+
+
+def _short_symbol(symbol: str) -> str:
+    raw = str(symbol or "")
+    return raw.split("/")[0] if raw else "—"
+
+
+def _dir_arrow(direction: str) -> str:
+    d = str(direction or "").lower()
+    if d in {"bullish", "long"}:
+        return "↑"
+    if d in {"bearish", "short"}:
+        return "↓"
+    return "·"
+
+
+def _last_status_tail(rec: dict[str, Any]) -> str:
+    status = str(rec.get("status") or STATUS_OPEN)
+    r_mult = rec.get("r_multiple")
+    if status == STATUS_OPEN:
+        return "open"
+    if status == STATUS_TP:
+        r_s = _fmt_r(float(r_mult)) if r_mult is not None else ""
+        return f"TP {r_s}".strip()
+    if status == STATUS_SL:
+        r_s = _fmt_r(float(r_mult)) if r_mult is not None else "-1.00R"
+        return f"SL {r_s}"
+    if status == STATUS_EXPIRED:
+        r_s = _fmt_r(float(r_mult)) if r_mult is not None else ""
+        return f"expired {r_s}".strip()
+    if status == STATUS_NO_FILL:
+        return "no_fill"
+    return status
 
 
 def format_stats_last(
@@ -713,21 +803,17 @@ def format_stats_last(
     filtered = _filter_records(all_recs, period=period, now_ms=now_ms)
     filtered.sort(key=lambda r: int(r.get("created_at_ms") or 0), reverse=True)
     rows = filtered[: max(0, int(n))]
-    lines = [f"<b>Last {len(rows)}</b>"]
+    lines = [f"<b>Последние {len(rows)}</b>"]
     if not rows:
         lines.append("—")
         return "\n".join(lines)
-    for r in rows:
+    for i, r in enumerate(rows, start=1):
         created = int(r.get("created_at_ms") or 0)
-        date = time.strftime("%Y-%m-%d %H:%M", time.gmtime(created / 1000.0))
-        r_mult = r.get("r_multiple")
-        r_s = "—" if r_mult is None else _fmt_r(float(r_mult))
-        exit_p = r.get("exit_price")
-        exit_s = "—" if exit_p is None else f"{float(exit_p):.6g}"
+        date = time.strftime("%d.%m %H:%M", time.gmtime(created / 1000.0))
         line = (
-            f"{r.get('symbol')} {r.get('tf')} {r.get('type')} {r.get('direction')} "
-            f"entry={float(r.get('entry') or 0):.6g} exit={exit_s} "
-            f"r={r_s} {r.get('status')} {date} UTC"
+            f"{i}. {_short_symbol(str(r.get('symbol') or ''))} "
+            f"{r.get('tf')} {_dir_arrow(str(r.get('direction') or ''))} · "
+            f"{_last_status_tail(r)} · {date}"
         )
         lines.append(html.escape(line))
     return "\n".join(lines)

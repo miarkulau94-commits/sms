@@ -672,9 +672,11 @@ def test_stats_commands_no_confirm(monkeypatch, tmp_path):
     bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/stats last 10"})
     bs.handle_telegram_message({"chat": {"id": "42"}, "text": "/stats foo"})
     assert len(sent) == 5
-    assert any("Live stats" in t or "Alerts:" in t for t in sent[:4])
-    assert "No-fill:" in sent[0]
-    assert "Fill rate:" in sent[0]
+    assert any("Live stats" in t or "Сигналов:" in t for t in sent[:4])
+    assert "Fill:" in sent[0]
+    assert "всё время" in sent[0]
+    assert "7 дней" in sent[1]
+    assert "30 дней" in sent[2]
     assert "Доступно:" in sent[-1]
     assert "R gross" in sent[0]
     assert all(

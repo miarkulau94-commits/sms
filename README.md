@@ -326,8 +326,8 @@ Live-учёт алертов после отправки в Telegram: исход
 - **После fill:** TP/SL на барах `entry_bar … entry_bar+N-1` (бар входа включён; оба на одной свече → **`hit_sl`**). Hold не закрыт → `open`. Expired: R от close последнего бара hold.  
 - **`update_outcomes`:** только open; refresh → DataFrame / `None` или exception (open остаётся). Лимит refresh: **`MAX_OPEN_REFRESH=50`**. Лог: `[info] stats: updated N open (M TP, K SL, L expired, X no_fill)`.  
 - **Метрики:** WR% = `tp / (tp + sl)`; expectancy = mean R по `tp + sl + expired` (без `no_fill`); fill rate = `filled / (filled + no_fill)` или **`n/a`**, если знаменатель 0. Open в fill rate не входит.  
-- **\* R gross, fees/slippage not included** — сноска в тексте `/stats` и здесь. P&L в $ не считается.  
-- **`/stats`** (без confirm): `Alerts: N | TP | SL | Open | Expired | No-fill`; `WR | Expectancy | Fill rate`; `/stats 7d`, `/stats 30d`, `/stats last 10`. Неизвестный аргумент → сводка + подсказка. By TF включает `nf=`; By type; By mode — только если режимов **>1**.  
+- **\* R gross, без комиссий и проскальзывания** — сноска в тексте `/stats` и здесь. P&L в $ не считается.  
+- **`/stats`** (без confirm): заголовок `📊 Live stats · всё время` / `· 7 дней` / `· 30 дней`; `Сигналов: N`; TP/SL/Open всегда, Exp/No-fill только если >0; `WR | E | Fill`. `/stats 7d`, `/stats 30d`, `/stats last 10` (список `1. BTC 1h ↑ · TP +1.88R · дата`). Неизвестный аргумент → сводка + подсказка. **По ТФ**; **По типу** только если типов >1; **По фильтру алертов** и **По вселенной** отдельно, каждый блок только если уникальных значений >1.  
 - **Старые записи** без `no_fill` не падают. Сброс `alert_log.json` — **вручную** (`mv` + restart), не в коде.  
 - **Prune при save:** если записей >1000 — удалять старые **closed** (включая `no_fill`); **open не трогать**. Если open >1000 — prune не делаем.
 
