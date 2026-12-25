@@ -3,7 +3,8 @@ Live-статистика алертов: лог в data/alert_log.json, исх�
 
 Не импортирует bingx_scanner (циклический импорт). refresh CSV — через refresh_fn.
 R gross: fee/slippage не учитываются. P&L в $ не считается.
-Вход: касание entry после created_at_ms (long low<=entry, short high>=entry).
+Вход: касание entry на свечах, которые закрылись после created_at_ms
+(включая свечу, внутри которой пришёл алерт; long low<=entry, short high>=entry).
 """
 
 from __future__ import annotations
@@ -26,6 +27,12 @@ STATS_EXPIRY_BARS: dict[str, int] = {
     "1h": 24,
     "4h": 18,
     "1d": 10,
+}
+# Длина свечи ТФ. Нужна, чтобы взять бар, внутри которого лежит created_at_ms.
+STATS_TF_MS: dict[str, int] = {
+    "1h": 3_600_000,
+    "4h": 14_400_000,
+    "1d": 86_400_000,
 }
 
 MAX_ALERT_LOG = 1000
@@ -303,12 +310,18 @@ def _default_csv_path(symbol: str, tf: str) -> Path:
     return DATA_DIR / f"{safe}_{tf}.csv"
 
 
-def _bars_after_alert(df: pd.DataFrame, created_at_ms: int) -> pd.DataFrame:
+def _bars_after_alert(df: pd.DataFrame, created_at_ms: int, tf: str) -> pd.DataFrame:
     """
-    Свечи строго ПОСЛЕ created_at_ms (свечу с timestamp == created_at_ms не берём).
-    Expiry: N таких баров (N из STATS_EXPIRY_BARS), т.е. окно до created_at_ms + N*tf_ms.
+    Свечи, которые закрылись после created_at_ms: open <= created_at_ms < close.
+    Сюда входит свеча, внутри которой пришёл алерт, и все более поздние.
+    Свеча, закрывшаяся в created_at_ms или раньше, не участвует.
+    Expiry: N таких баров (N из STATS_EXPIRY_BARS).
     """
-    return df.loc[df["ts_ms"] > int(created_at_ms)].reset_index(drop=True)
+    tf_ms = STATS_TF_MS.get(str(tf))
+    if tf_ms is None or df is None or df.empty:
+        return df.iloc[0:0].reset_index(drop=True) if df is not None else df
+    created = int(created_at_ms)
+    return df.loc[df["ts_ms"] + int(tf_ms) > created].reset_index(drop=True)
 
 
 def _bar_touches_entry(is_long: bool, row: pd.Series, entry: float) -> bool:
@@ -332,7 +345,7 @@ def _resolve_outcome_on_bars(
     bars: pd.DataFrame,
 ) -> dict[str, Any] | None:
     """
-    Бары строго после created_at_ms.
+    Бары, закрывшиеся после created_at_ms, включая свечу алерта.
     Fill: long low<=entry / short high>=entry в первых N барах (N=STATS_EXPIRY_BARS).
     Нет касания и баров < N → None (open). Нет касания за N баров → no_fill.
     После fill: TP/SL на барах entry_bar .. entry_bar+N-1 (бар входа включён).
@@ -474,7 +487,7 @@ def update_outcomes(
             df = _load_ohlcv_csv(csv_path_fn(symbol, tf))
             if df is None:
                 continue
-        bars = _bars_after_alert(df, int(rec["created_at_ms"]))
+        bars = _bars_after_alert(df, int(rec["created_at_ms"]), tf)
         outcome = _resolve_outcome_on_bars(rec, bars)
         if outcome is None:
             continue

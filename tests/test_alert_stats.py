@@ -870,3 +870,171 @@ def test_prune_treats_no_fill_as_closed(_isolate_log, monkeypatch):
     assert sum(1 for r in loaded if r["status"] == "no_fill") == 2
     rec_nf = next(r for r in loaded if r["status"] == "no_fill")
     assert rec_nf["status"] == "no_fill"  # normalize не сбросил в open
+
+
+def _ohlcv_frame(rows: list[dict]) -> pd.DataFrame:
+    df = pd.DataFrame(rows)
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    df["ts_ms"] = df["timestamp"].map(lambda ts: int(pd.Timestamp(ts).timestamp() * 1000))
+    return df
+
+
+def test_bars_after_alert_keeps_alert_candle_and_later():
+    hour = 3_600_000
+    bar_open = 1_700_000_400_000
+    created = bar_open + 11 * 60_000
+    df = _ohlcv_frame(
+        [
+            _bar(bar_open - hour, 101, 99, 100),
+            _bar(bar_open, 101, 99, 100),
+            _bar(bar_open + hour, 102, 100, 101),
+        ]
+    )
+    got = astats._bars_after_alert(df, created, "1h")
+    assert list(got["ts_ms"]) == [bar_open, bar_open + hour]
+
+
+def test_alert_candle_fill_then_tp(_isolate_log, tmp_path):
+    path = _isolate_log
+    hour = 3_600_000
+    bar_open = 1_700_000_400_000
+    created = bar_open + 11 * 60_000
+    _log_open(path, created_at_ms=created)
+    csv_path = tmp_path / "BTC_USDT_USDT_1h.csv"
+    _write_csv(
+        csv_path,
+        [
+            # закрылась до алерта: касание и TP не должны дать hit_tp
+            _bar(bar_open - hour, 130, 90, 120),
+            # свеча алерта: fill, TP ещё нет
+            _bar(bar_open, 110, 99, 105),
+            _bar(bar_open + hour, 121, 104, 120),
+        ],
+    )
+    astats.update_outcomes(path=path, csv_path_fn=lambda _s, _t: csv_path)
+    rec = astats.load_alert_log(path, force=True)[0]
+    assert rec["status"] == "hit_tp"
+    assert rec["r_multiple"] == pytest.approx(2.0)
+    assert rec["closed_at_ms"] == bar_open + hour
+
+
+def test_alert_candle_tp_and_sl_on_same_bar(_isolate_log, tmp_path):
+    path = _isolate_log
+    hour = 3_600_000
+    bar_open = 1_700_000_400_000
+    created = bar_open + 11 * 60_000
+
+    _log_open(path, symbol="TP/USDT:USDT", created_at_ms=created)
+    csv_tp = tmp_path / "TP_USDT_USDT_1h.csv"
+    _write_csv(
+        csv_tp,
+        [
+            _bar(bar_open - hour, 101, 99, 100),
+            _bar(bar_open, 121, 99, 120),
+        ],
+    )
+    astats.update_outcomes(
+        path=path, csv_path_fn=lambda s, t: csv_tp if s.startswith("TP/") else tmp_path / "x.csv"
+    )
+    rec_tp = next(r for r in astats.load_alert_log(path, force=True) if r["symbol"].startswith("TP/"))
+    assert rec_tp["status"] == "hit_tp"
+    assert rec_tp["closed_at_ms"] == bar_open
+
+    _log_open(path, symbol="SL/USDT:USDT", created_at_ms=created)
+    csv_sl = tmp_path / "SL_USDT_USDT_1h.csv"
+    _write_csv(
+        csv_sl,
+        [
+            _bar(bar_open - hour, 101, 99, 100),
+            _bar(bar_open, 101, 89, 91),
+        ],
+    )
+
+    def csv_fn(symbol, _tf):
+        if symbol.startswith("SL/"):
+            return csv_sl
+        if symbol.startswith("TP/"):
+            return csv_tp
+        return tmp_path / "missing.csv"
+
+    astats.update_outcomes(path=path, csv_path_fn=csv_fn)
+    rec_sl = next(r for r in astats.load_alert_log(path, force=True) if r["symbol"].startswith("SL/"))
+    assert rec_sl["status"] == "hit_sl"
+    assert rec_sl["r_multiple"] == pytest.approx(-1.0)
+    assert rec_sl["closed_at_ms"] == bar_open
+
+
+def test_closed_bar_before_alert_does_not_fill(_isolate_log, tmp_path, monkeypatch):
+    path = _isolate_log
+    monkeypatch.setitem(astats.STATS_EXPIRY_BARS, "1h", 2)
+    hour = 3_600_000
+    bar_open = 1_700_000_400_000
+    created = bar_open + 11 * 60_000
+    _log_open(path, created_at_ms=created)
+    csv_path = tmp_path / "BTC_USDT_USDT_1h.csv"
+    _write_csv(
+        csv_path,
+        [
+            # уже закрыта к алерту и касается entry/TP
+            _bar(bar_open - hour, 130, 90, 120),
+            _bar(bar_open, 110, 101, 108),
+            _bar(bar_open + hour, 111, 102, 109),
+        ],
+    )
+    astats.update_outcomes(path=path, csv_path_fn=lambda _s, _t: csv_path)
+    rec = astats.load_alert_log(path, force=True)[0]
+    assert rec["status"] == "no_fill"
+    assert rec["r_multiple"] is None
+
+
+def test_later_bar_still_fills_when_alert_candle_misses(_isolate_log, tmp_path):
+    path = _isolate_log
+    hour = 3_600_000
+    bar_open = 1_700_000_400_000
+    created = bar_open + 11 * 60_000
+    _log_open(path, created_at_ms=created)
+    csv_path = tmp_path / "BTC_USDT_USDT_1h.csv"
+    _write_csv(
+        csv_path,
+        [
+            _bar(bar_open, 110, 101, 108),
+            _bar(bar_open + hour, 121, 99, 120),
+        ],
+    )
+    astats.update_outcomes(path=path, csv_path_fn=lambda _s, _t: csv_path)
+    rec = astats.load_alert_log(path, force=True)[0]
+    assert rec["status"] == "hit_tp"
+    assert rec["closed_at_ms"] == bar_open + hour
+
+
+def test_4h_alert_candle_uses_4h_length(_isolate_log, tmp_path):
+    path = _isolate_log
+    four_h = 14_400_000
+    bar_open = 1_700_006_400_000
+    created = bar_open + 11 * 60_000
+    _log_open(path, tf="4h", created_at_ms=created)
+    csv_path = tmp_path / "BTC_USDT_USDT_4h.csv"
+    _write_csv(
+        csv_path,
+        [
+            _bar(bar_open - four_h, 130, 90, 120),
+            _bar(bar_open, 110, 99, 105),
+            _bar(bar_open + four_h, 121, 104, 120),
+        ],
+    )
+    astats.update_outcomes(path=path, csv_path_fn=lambda _s, _t: csv_path)
+    rec = astats.load_alert_log(path, force=True)[0]
+    assert rec["status"] == "hit_tp"
+    assert rec["closed_at_ms"] == bar_open + four_h
+    kept = astats._bars_after_alert(
+        _ohlcv_frame(
+            [
+                _bar(bar_open - four_h, 130, 90, 120),
+                _bar(bar_open, 110, 99, 105),
+                _bar(bar_open + four_h, 121, 104, 120),
+            ]
+        ),
+        created,
+        "4h",
+    )
+    assert list(kept["ts_ms"]) == [bar_open, bar_open + four_h]
