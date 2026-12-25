@@ -2393,6 +2393,7 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                                 "universe_mode": normalize_universe_mode(
                                     live_settings.get("universe_mode")
                                 ),
+                                "is_sniper": bool(sig.get("is_sniper")),
                             }
                         )
                     except Exception as exc:

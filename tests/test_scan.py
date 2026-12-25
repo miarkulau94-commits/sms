@@ -405,3 +405,4 @@ def test_scan_logs_alert_after_successful_send(monkeypatch):
     assert logged[0]["alert_filter"] == "sniper_sms"
     assert logged[0]["universe_mode"] == "all"
     assert logged[0]["entry"] == px
+    assert logged[0]["is_sniper"] is True

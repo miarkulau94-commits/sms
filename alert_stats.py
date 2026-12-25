@@ -96,6 +96,23 @@ def _r_multiple(
     return None
 
 
+def _parse_is_sniper(raw: Any) -> bool | None:
+    """True/False если поле есть; None — старая запись без is_sniper."""
+    if not isinstance(raw, dict) or "is_sniper" not in raw or raw.get("is_sniper") is None:
+        return None
+    val = raw.get("is_sniper")
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)) and val in (0, 1):
+        return bool(val)
+    text = str(val).strip().lower()
+    if text in {"1", "true", "yes", "y"}:
+        return True
+    if text in {"0", "false", "no", "n"}:
+        return False
+    return None
+
+
 def _normalize_record(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -120,6 +137,7 @@ def _normalize_record(raw: Any) -> dict[str, Any] | None:
         "funding": raw.get("funding"),
         "alert_filter": str(raw.get("alert_filter") or ""),
         "universe_mode": str(raw.get("universe_mode") or ""),
+        "is_sniper": _parse_is_sniper(raw),
         "status": status,
         "closed_at_ms": raw.get("closed_at_ms"),
         "exit_price": raw.get("exit_price"),
@@ -244,6 +262,7 @@ def log_alert(
     """
     Добавляет open-запись. Обязательные поля: symbol, tf, direction, entry, sl, tp.
     alert_filter / universe_mode — из текущих settings (передаёт вызывающий).
+    is_sniper — из сигнала бота; нет поля → None (старые вызовы не падают).
     """
     _ensure_loaded(path)
     created = int(alert.get("created_at_ms") or _now_ms(now_ms))
@@ -265,6 +284,7 @@ def log_alert(
         "funding": alert.get("funding", alert.get("funding_rate_pct")),
         "alert_filter": alert_filter,
         "universe_mode": universe_mode,
+        "is_sniper": _parse_is_sniper(alert),
         "status": STATUS_OPEN,
         "closed_at_ms": None,
         "exit_price": None,
@@ -764,6 +784,17 @@ def format_stats(
         lines.append("<b>По вселенной</b>")
         for key, agg in by_universe.items():
             lines.append(html.escape(_fmt_mode_line(key, agg)))
+    sniper_recs = [r for r in filtered if r.get("is_sniper") is True]
+    ordinary_recs = [r for r in filtered if r.get("is_sniper") is False]
+    if sniper_recs and ordinary_recs:
+        lines.append("")
+        lines.append("<b>По снайперу</b>")
+        lines.append(
+            html.escape(_fmt_mode_line("sniper", _agg(sniper_recs)))
+        )
+        lines.append(
+            html.escape(_fmt_mode_line("ordinary", _agg(ordinary_recs)))
+        )
     if last_n is not None and last_n > 0:
         lines.append("")
         lines.append(format_stats_last(last_n, path=path, period=period, now_ms=now_ms))

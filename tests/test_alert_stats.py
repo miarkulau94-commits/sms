@@ -872,6 +872,123 @@ def test_prune_treats_no_fill_as_closed(_isolate_log, monkeypatch):
     assert rec_nf["status"] == "no_fill"  # normalize не сбросил в open
 
 
+def test_log_alert_stores_is_sniper(_isolate_log):
+    path = _isolate_log
+    rec = astats.log_alert(
+        {
+            "symbol": "BTC/USDT:USDT",
+            "tf": "1h",
+            "direction": "bullish",
+            "entry": 100.0,
+            "sl": 90.0,
+            "tp": 120.0,
+            "created_at_ms": 1_700_000_000_000,
+            "type": "SMS",
+            "is_sniper": True,
+        },
+        path=path,
+    )
+    assert rec["is_sniper"] is True
+    loaded = astats.load_alert_log(path, force=True)
+    assert loaded[0]["is_sniper"] is True
+
+    rec_ord = astats.log_alert(
+        {
+            "symbol": "ETH/USDT:USDT",
+            "tf": "4h",
+            "direction": "bearish",
+            "entry": 10.0,
+            "sl": 11.0,
+            "tp": 8.0,
+            "created_at_ms": 1_700_000_000_100,
+            "type": "SMS",
+            "is_sniper": False,
+        },
+        path=path,
+    )
+    assert rec_ord["is_sniper"] is False
+
+
+def test_old_record_without_is_sniper_does_not_crash(_isolate_log):
+    path = _isolate_log
+    path.write_text(
+        json.dumps(
+            [
+                {
+                    "id": "OLD_1h_1",
+                    "symbol": "OLD/USDT:USDT",
+                    "tf": "1h",
+                    "direction": "bullish",
+                    "entry": 10.0,
+                    "sl": 9.0,
+                    "tp": 12.0,
+                    "created_at_ms": 1_700_000_000_000,
+                    "type": "SMS",
+                    "alert_filter": "all_sms",
+                    "universe_mode": "all",
+                    "status": "hit_tp",
+                    "closed_at_ms": 1_700_000_100_000,
+                    "exit_price": 12.0,
+                    "r_multiple": 2.0,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    astats.reset_alert_log_for_tests()
+    loaded = astats.load_alert_log(path)
+    assert len(loaded) == 1
+    assert loaded[0]["is_sniper"] is None
+    text = astats.format_stats(path=path, now_ms=1_700_000_200_000)
+    assert "По снайперу" not in text
+    assert "WR:" in text
+
+
+def test_format_stats_sniper_vs_ordinary(_isolate_log):
+    path = _isolate_log
+    now = 1_700_000_000_000
+    samples = [
+        ("S", True, "hit_tp", 2.0),
+        ("O", False, "hit_sl", -1.0),
+    ]
+    for sym, sniper, status, r in samples:
+        astats.log_alert(
+            {
+                "symbol": f"{sym}/USDT:USDT",
+                "tf": "1h",
+                "direction": "bullish",
+                "entry": 10.0,
+                "sl": 9.0,
+                "tp": 12.0,
+                "created_at_ms": now,
+                "type": "SMS",
+                "alert_filter": "all_sms",
+                "universe_mode": "all",
+                "is_sniper": sniper,
+            },
+            path=path,
+        )
+    with astats._lock:
+        for rec in astats._state:
+            if rec["is_sniper"]:
+                rec["status"] = "hit_tp"
+                rec["r_multiple"] = 2.0
+            else:
+                rec["status"] = "hit_sl"
+                rec["r_multiple"] = -1.0
+            rec["closed_at_ms"] = now + 1
+            rec["exit_price"] = 11.0
+        snap = [dict(x) for x in astats._state]
+    astats.save_alert_log(snap, path=path)
+
+    text = astats.format_stats(path=path, now_ms=now)
+    assert "По снайперу" in text
+    assert "sniper (1):" in text
+    assert "ordinary (1):" in text
+    assert "WR 100.0%" in text
+    assert "WR 0.0%" in text
+
+
 def _ohlcv_frame(rows: list[dict]) -> pd.DataFrame:
     df = pd.DataFrame(rows)
     df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
