@@ -2174,6 +2174,9 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
             use_tp_barriers = normalize_use_tp_barriers(
                 live.get("use_tp_barriers", DEFAULT_USE_TP_BARRIERS)
             )
+            if sniper_quality_enabled():
+                # Бэктест 4h sniper TP-барьеры не использовал.
+                use_tp_barriers = False
             use_day_open_barrier = normalize_use_day_open_barrier(
                 live.get("use_day_open_barrier", DEFAULT_USE_DAY_OPEN_BARRIER)
             )
@@ -2302,8 +2305,9 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                                 f"{symbol} ({strength_lbl})"
                             )
                             continue
-                    # Wick Volume % — только для SMS (не Breakout / OTE)
-                    if str(item.get("signal_type", "")) == "SMS":
+                    # Wick Volume % — только для SMS (не Breakout / OTE).
+                    # В бэктесте 4h sniper wick не было: при фильтре стратегии не считаем и не режем.
+                    if str(item.get("signal_type", "")) == "SMS" and not sniper_quality_enabled():
                         pidx = item.get("pivot_idx")
                         if pidx is None:
                             pidx = _find_pivot_idx_by_timestamp(
@@ -2652,20 +2656,26 @@ def send_telegram_alert(signal: dict) -> bool:
         if signal.get("price_now") is not None:
             price_now = float(signal["price_now"])
             dev_pct = float(signal.get("entry_deviation_pct", 0.0))
-            lim_pct = float(
-                signal.get("max_entry_deviation_pct", DEFAULT_MAX_ENTRY_DEVIATION_PCT)
-            )
-            lines.append(
-                f"Цена сейчас: {_fmt_price(price_now)} "
-                f"(откл. {dev_pct:.2f}% ≤ {lim_pct:.1f}%)"
-            )
+            if sniper_quality_enabled():
+                lines.append(
+                    f"Цена сейчас: {_fmt_price(price_now)} "
+                    f"(откл. {dev_pct:.2f}% > {MIN_LIVE_ENTRY_DEVIATION_PCT:g}%)"
+                )
+            else:
+                lim_pct = float(
+                    signal.get("max_entry_deviation_pct", DEFAULT_MAX_ENTRY_DEVIATION_PCT)
+                )
+                lines.append(
+                    f"Цена сейчас: {_fmt_price(price_now)} "
+                    f"(откл. {dev_pct:.2f}% ≤ {lim_pct:.1f}%)"
+                )
         if "funding_rate_pct" in signal and signal.get("funding_rate_pct") is not None:
             lines.append(
                 f"Funding сейчас: <b>{html.escape(_fmt_funding_pct(signal['funding_rate_pct']))}</b>"
             )
         else:
             lines.append("Funding сейчас: n/a")
-        if signal_type == "SMS":
+        if signal_type == "SMS" and not sniper_quality_enabled():
             wick_pct = signal.get("wick_vol_pct")
             if wick_pct is None:
                 lines.append("Объем в тени: n/a")
@@ -3035,11 +3045,17 @@ def _settings_status_text() -> str:
         f"Pivot: Left=<b>{left}</b> Right=<b>{right}</b>\n"
         f"Риск/прибыль: RR <b>1:{tp_rr:g}</b>, "
         f"буфер стопа <b>{stop_buf:g}%</b>\n"
-        f"TP-барьеры: <b>{barriers_label}</b>, "
-        f"min RR факт <b>{min_rr:g}</b>, "
-        f"буфер TP <b>{tp_buf:g}%</b>\n"
-        f"Day Open barrier: <b>{day_open_label}</b>\n"
-        f"{html.escape(pause_line)}\n"
+        + (
+            ""
+            if sniper_quality_enabled()
+            else (
+                f"TP-барьеры: <b>{barriers_label}</b>, "
+                f"min RR факт <b>{min_rr:g}</b>, "
+                f"буфер TP <b>{tp_buf:g}%</b>\n"
+                f"Day Open barrier: <b>{day_open_label}</b>\n"
+            )
+        )
+        + f"{html.escape(pause_line)}\n"
         f"{html.escape(alert_mem_line)}\n"
         f"{html.escape(universe_line)}\n"
         + (
@@ -3049,9 +3065,15 @@ def _settings_status_text() -> str:
             if sniper_quality_enabled()
             else f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
         )
-        + f"Wick Volume: min=<b>{wick_min:g}%</b> / "
-        f"strong=<b>{wick_strong:g}%</b>\n"
-        f"До следующего скана: ~{sleep_s / 60:.0f} мин\n"
+        + (
+            ""
+            if sniper_quality_enabled()
+            else (
+                f"Wick Volume: min=<b>{wick_min:g}%</b> / "
+                f"strong=<b>{wick_strong:g}%</b>\n"
+            )
+        )
+        + f"До следующего скана: ~{sleep_s / 60:.0f} мин\n"
         f"Снайпер: 1h→4h+1d; 4h→1d; 1d→снайпера нет\n"
         f"ТФ и тип алертов — отдельно (/mode_* и /alerts_*)"
     )

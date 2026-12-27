@@ -109,6 +109,61 @@ def test_scan_sends_only_when_deviation_and_strength_pass(monkeypatch):
     assert sent[0]["entry_deviation_pct"] > 1.0
 
 
+def test_quality_alert_omits_wick_and_tp_barrier(monkeypatch):
+    monkeypatch.setattr(bs, "TELEGRAM_TOKEN", "token")
+    monkeypatch.setattr(bs, "TELEGRAM_CHAT_ID", "1")
+    monkeypatch.setattr(bs, "load_bot_settings", lambda: {"paused": False})
+    captured = {}
+
+    class _Resp:
+        ok = True
+        status_code = 200
+        text = "ok"
+
+        def json(self):
+            return {"ok": True}
+
+    def fake_post(_url, json=None, timeout=None):
+        captured["text"] = json["text"]
+        return _Resp()
+
+    monkeypatch.setattr(bs.requests, "post", fake_post)
+    ok = bs.send_telegram_alert(
+        {
+            "symbol": "OP/USDT:USDT",
+            "signal_type": "SMS",
+            "direction": "bullish",
+            "timeframe": "4h",
+            "scan_tfs": "4h",
+            "entry": 0.06379,
+            "stop": 0.06323,
+            "tp": 0.06490,
+            "tp_rr": 2.0,
+            "stop_buffer_pct": 0.2,
+            "rr_fact": 2.0,
+            "is_sniper": True,
+            "trend_1d": "bullish",
+            "trend_4h": "bullish",
+            "trend_1h": "neutral",
+            "price_now": 0.06470,
+            "entry_deviation_pct": 1.43,
+            "wick_vol_pct": 24.4,
+            "wick_vol_tag": "weak",
+            "wick_vol_note": "⚠️ Слабый объем в тени (24%)",
+            "use_tp_barriers": False,
+            "timestamp": "2026-12-26 08:00:00+00:00",
+        }
+    )
+    assert ok is True
+    text = captured["text"]
+    assert "Объем в тени" not in text
+    assert "Слабый объем" not in text
+    assert "TP свободен" not in text
+    assert "Стоп-Лосс" in text
+    assert "Тейк-Профит" in text
+    assert "> 1%" in text
+
+
 def test_scan_skips_deviation_not_above_one_percent(monkeypatch):
     assert _scan_with_price(monkeypatch, 1.005, 5) == []
 
@@ -135,6 +190,9 @@ def test_status_shows_strategy_filter(monkeypatch):
     assert "4h sniper + deviation &gt; 1% + сила 1D ≥ 4" in text
     assert "Поиск сигналов: <b>4h</b>" in text
     assert "Отклонение от Entry: <b>> 1%</b>" in text
+    assert "Wick Volume" not in text
+    assert "TP-барьеры" not in text
+    assert "Day Open" not in text
     stats = bs._stats_with_strategy("📊 Live stats")
     assert stats.startswith("Фильтр стратегии:")
     assert "📊 Live stats" in stats
