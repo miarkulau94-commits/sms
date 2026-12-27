@@ -224,7 +224,7 @@ systemctl status sms-bot --no-pager
 
 | Подсказка | Команда |
 |-----------|---------|
-| 📊 Статус — пауза, ТФ, пивоты, Pause cache, Alert memory, сон | `/status` |
+| 📊 Статус — пауза, ТФ, фильтр стратегии, пивоты, Pause cache, Alert memory, сон | `/status` |
 | ⏸ Пауза сканов | `/pause` |
 | ▶️ Снять паузу | `/resume` |
 | ⏱ Поиск на 1h / 4h / 1d / … | `/mode_*` |

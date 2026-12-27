@@ -8,6 +8,18 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _disable_sniper_quality_outside_dedicated_tests(monkeypatch, request):
+    """Старые скан-тесты проверяют прежний вход. Фильтр стратегии — в test_sniper_quality."""
+    mod = getattr(request, "module", None)
+    name = getattr(mod, "__name__", "") or ""
+    if name.endswith("test_sniper_quality"):
+        return
+    import bingx_scanner as bs
+
+    monkeypatch.setattr(bs, "SNIPER_QUALITY_FILTER", False)
+
+
+@pytest.fixture(autouse=True)
 def _silence_tp_barriers_outside_dedicated_tests(monkeypatch, request):
     """
     В остальных тестах Day Open / случайные пивоты 1D не должны резать TP.

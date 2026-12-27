@@ -96,6 +96,24 @@ def _r_multiple(
     return None
 
 
+def _optional_float(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_int(value: Any) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _parse_is_sniper(raw: Any) -> bool | None:
     """True/False если поле есть; None — старая запись без is_sniper."""
     if not isinstance(raw, dict) or "is_sniper" not in raw or raw.get("is_sniper") is None:
@@ -138,6 +156,9 @@ def _normalize_record(raw: Any) -> dict[str, Any] | None:
         "alert_filter": str(raw.get("alert_filter") or ""),
         "universe_mode": str(raw.get("universe_mode") or ""),
         "is_sniper": _parse_is_sniper(raw),
+        "strategy_filter": str(raw.get("strategy_filter") or ""),
+        "entry_deviation_pct": _optional_float(raw.get("entry_deviation_pct")),
+        "trend_strength": _optional_int(raw.get("trend_strength")),
         "status": status,
         "closed_at_ms": raw.get("closed_at_ms"),
         "exit_price": raw.get("exit_price"),
@@ -285,6 +306,9 @@ def log_alert(
         "alert_filter": alert_filter,
         "universe_mode": universe_mode,
         "is_sniper": _parse_is_sniper(alert),
+        "strategy_filter": str(alert.get("strategy_filter") or ""),
+        "entry_deviation_pct": _optional_float(alert.get("entry_deviation_pct")),
+        "trend_strength": _optional_int(alert.get("trend_strength")),
         "status": STATUS_OPEN,
         "closed_at_ms": None,
         "exit_price": None,
@@ -784,6 +808,15 @@ def format_stats(
         lines.append("<b>По вселенной</b>")
         for key, agg in by_universe.items():
             lines.append(html.escape(_fmt_mode_line(key, agg)))
+    strategy_keys = sorted(
+        {str(r.get("strategy_filter") or "") for r in filtered if str(r.get("strategy_filter") or "")}
+    )
+    if strategy_keys:
+        lines.append("")
+        lines.append("<b>По фильтру стратегии</b>")
+        for key in strategy_keys:
+            subset = [r for r in filtered if str(r.get("strategy_filter") or "") == key]
+            lines.append(html.escape(_fmt_mode_line(key, _agg(subset))))
     sniper_recs = [r for r in filtered if r.get("is_sniper") is True]
     ordinary_recs = [r for r in filtered if r.get("is_sniper") is False]
     if sniper_recs and ordinary_recs:
@@ -859,5 +892,12 @@ def format_stats_last(
             f"{r.get('tf')} {_dir_arrow(str(r.get('direction') or ''))} · "
             f"{_last_status_tail(r)} · {date}"
         )
+        extra = []
+        if r.get("entry_deviation_pct") is not None:
+            extra.append(f"dev {float(r['entry_deviation_pct']):.2f}%")
+        if r.get("trend_strength") is not None:
+            extra.append(f"сила {int(r['trend_strength'])}")
+        if extra:
+            line += " · " + " · ".join(extra)
         lines.append(html.escape(line))
     return "\n".join(lines)

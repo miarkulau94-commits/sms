@@ -176,6 +176,13 @@ DEFAULT_BOT_SETTINGS: dict = {
 
 UNIVERSE_MODE_ALL = "all"
 UNIVERSE_MODE_TOP200 = "top200"
+# Live-проверка 4h sniper. Бэктест брал deviation по close алерта;
+# live считает |тикер − Entry| / Entry. Строго больше 1%.
+SNIPER_QUALITY_FILTER = True
+STRATEGY_FILTER_NAME = "4h_sniper_dev_strength"
+STRATEGY_FILTER_LABEL = "4h sniper + deviation > 1% + сила 1D ≥ 4"
+MIN_LIVE_ENTRY_DEVIATION_PCT = 1.0
+MIN_1D_TREND_STRENGTH = 4
 # Число пар BingX с последнего скана. /status не ходит в биржу.
 _bingx_universe_pair_count: int | None = None
 
@@ -1384,6 +1391,74 @@ def levels_from_structure(
     return float(stop), float(tp)
 
 
+def sniper_quality_enabled() -> bool:
+    return bool(SNIPER_QUALITY_FILTER)
+
+
+def effective_signal_tfs(
+    signal_tfs: list[str] | tuple[str, ...] | None = None,
+) -> list[str]:
+    """При фильтре стратегии поиск только 4h, даже если в settings другой режим."""
+    if sniper_quality_enabled():
+        return ["4h"]
+    return normalize_signal_tfs(list(signal_tfs) if signal_tfs is not None else None)
+
+
+def trend_strength_1d(
+    df_1d: pd.DataFrame | None,
+    direction: str,
+    left: int = DEFAULT_PIVOT_LEFT,
+    right: int = DEFAULT_PIVOT_RIGHT,
+) -> tuple[int | None, str]:
+    """
+    Сила 1D: среди последних 4 pivot high и 4 pivot low число шагов по тренду, 0..6.
+    strong >= 5, mid = 4, weak <= 3. Меньше 4 пивотов или < 20 баров → short.
+    """
+    if df_1d is None or getattr(df_1d, "empty", True) or len(df_1d) < 20:
+        return None, "short"
+    try:
+        work = df_1d.reset_index(drop=True)
+        highs, lows = find_pivots(work, left=left, right=right)
+    except Exception as exc:
+        print(f"[ошибка] trend_strength_1d: {exc}")
+        return None, "short"
+    if len(highs) < 4 or len(lows) < 4:
+        return None, "short"
+    hs = highs[-4:]
+    ls = lows[-4:]
+    if str(direction).lower() in {"bullish", "long"}:
+        score = sum(hs[i]["price"] > hs[i - 1]["price"] for i in range(1, 4))
+        score += sum(ls[i]["price"] > ls[i - 1]["price"] for i in range(1, 4))
+    else:
+        score = sum(hs[i]["price"] < hs[i - 1]["price"] for i in range(1, 4))
+        score += sum(ls[i]["price"] < ls[i - 1]["price"] for i in range(1, 4))
+    score = int(score)
+    if score >= 5:
+        return score, "strong"
+    if score <= 3:
+        return score, "weak"
+    return score, "mid"
+
+
+def entry_deviation_pct(entry: float, price: float) -> float | None:
+    try:
+        e = float(entry)
+        p = float(price)
+    except (TypeError, ValueError):
+        return None
+    if e <= 0 or p <= 0:
+        return None
+    return abs(p - e) / e * 100.0
+
+
+def live_deviation_too_small(entry: float, price: float, min_pct: float = MIN_LIVE_ENTRY_DEVIATION_PCT) -> bool:
+    """True, если deviation не строго больше min_pct. Ровно 1% не проходит."""
+    dev = entry_deviation_pct(entry, price)
+    if dev is None:
+        return True
+    return dev <= float(min_pct)
+
+
 def entry_deviation_exceeded(entry: float, price: float, max_pct: float) -> bool:
     """True, если |price-entry|/entry > max_pct/100."""
     try:
@@ -2047,7 +2122,7 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
     _bingx_universe_pair_count = len(symbols)
     symbols, universe_label = _filter_scan_universe(symbols, settings)
     total = len(symbols)
-    boot_tfs = normalize_signal_tfs(settings.get("signal_tfs"))
+    boot_tfs = effective_signal_tfs(settings.get("signal_tfs"))
     boot_data_tfs = data_tfs_needed(boot_tfs)
     boot_cadence = scan_cadence_tf(boot_tfs)
     boot_left = normalize_pivot_left(settings.get("pivot_left", DEFAULT_PIVOT_LEFT))
@@ -2068,7 +2143,7 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                 print("[scan] остановлен паузой mid-scan")
                 break
 
-            signal_tfs = normalize_signal_tfs(live.get("signal_tfs"))
+            signal_tfs = effective_signal_tfs(live.get("signal_tfs"))
             pivot_left = normalize_pivot_left(
                 live.get("pivot_left", DEFAULT_PIVOT_LEFT)
             )
@@ -2206,6 +2281,27 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                         item["signal_type"] = "SMS"
                     if not signal_passes_alert_filter(item, alert_filter):
                         continue
+                    if sniper_quality_enabled():
+                        if str(tf) != "4h" or not item.get("is_sniper"):
+                            print(
+                                f"[skip] фильтр стратегии: нужен 4h sniper: "
+                                f"{symbol} {tf}"
+                            )
+                            continue
+                        strength, strength_lbl = trend_strength_1d(
+                            dfs.get("1d"),
+                            str(item.get("direction", "")),
+                            left=pivot_left,
+                            right=pivot_right,
+                        )
+                        item["trend_strength"] = strength
+                        item["trend_strength_lbl"] = strength_lbl
+                        if strength is None or strength < MIN_1D_TREND_STRENGTH:
+                            print(
+                                f"[skip] сила 1D < {MIN_1D_TREND_STRENGTH}: "
+                                f"{symbol} ({strength_lbl})"
+                            )
+                            continue
                     # Wick Volume % — только для SMS (не Breakout / OTE)
                     if str(item.get("signal_type", "")) == "SMS":
                         pidx = item.get("pivot_idx")
@@ -2349,7 +2445,14 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                     continue
                 max_dev_frac = max_dev_pct / 100.0
                 deviation = abs(current_price - entry) / entry
-                if deviation > max_dev_frac:
+                if sniper_quality_enabled():
+                    if live_deviation_too_small(entry, current_price):
+                        print(
+                            f"[skip] deviation {deviation * 100:.2f}% ≤ "
+                            f"{MIN_LIVE_ENTRY_DEVIATION_PCT:g}%: {symbol}"
+                        )
+                        continue
+                elif deviation > max_dev_frac:
                     print(
                         f"[skip] цена ушла от Entry на {deviation * 100:.2f}%: {symbol}"
                     )
@@ -2394,6 +2497,13 @@ def scan_all_markets(exchange: ccxt.bingx | None = None) -> None:
                                     live_settings.get("universe_mode")
                                 ),
                                 "is_sniper": bool(sig.get("is_sniper")),
+                                "strategy_filter": (
+                                    STRATEGY_FILTER_NAME
+                                    if sniper_quality_enabled()
+                                    else ""
+                                ),
+                                "entry_deviation_pct": sig.get("entry_deviation_pct"),
+                                "trend_strength": sig.get("trend_strength"),
                             }
                         )
                     except Exception as exc:
@@ -2867,7 +2977,7 @@ def _pivot_right_keyboard() -> dict:
 def _settings_status_text() -> str:
     s = load_bot_settings()
     state = "⏸ на паузе" if s.get("paused") else "▶️ сканирует"
-    signal_tfs = normalize_signal_tfs(s.get("signal_tfs"))
+    signal_tfs = effective_signal_tfs(s.get("signal_tfs"))
     tfs = ", ".join(signal_tfs)
     data_tfs = data_tfs_needed(signal_tfs)
     cadence = scan_cadence_tf(signal_tfs)
@@ -2932,8 +3042,14 @@ def _settings_status_text() -> str:
         f"{html.escape(pause_line)}\n"
         f"{html.escape(alert_mem_line)}\n"
         f"{html.escape(universe_line)}\n"
-        f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
-        f"Wick Volume: min=<b>{wick_min:g}%</b> / "
+        + (
+            f"Фильтр стратегии: <b>{html.escape(STRATEGY_FILTER_LABEL)}</b>\n"
+            f"Отклонение от Entry: <b>> {MIN_LIVE_ENTRY_DEVIATION_PCT:g}%</b> "
+            f"(тикер; бэктест был по close алерта)\n"
+            if sniper_quality_enabled()
+            else f"Отклонение от Entry: <b>{max_dev:.1f}%</b>\n"
+        )
+        + f"Wick Volume: min=<b>{wick_min:g}%</b> / "
         f"strong=<b>{wick_strong:g}%</b>\n"
         f"До следующего скана: ~{sleep_s / 60:.0f} мин\n"
         f"Снайпер: 1h→4h+1d; 4h→1d; 1d→снайпера нет\n"
@@ -2956,6 +3072,15 @@ def _universe_status_line(settings: dict | None = None) -> str:
     return f"Universe: all ({_bingx_universe_pair_count} пар)"
 
 
+def _stats_with_strategy(text: str) -> str:
+    if not sniper_quality_enabled():
+        return text
+    return (
+        f"Фильтр стратегии: <b>{html.escape(STRATEGY_FILTER_LABEL)}</b>\n"
+        + text
+    )
+
+
 def _stats_command_reply(text: str) -> str:
     """
     /stats — сводка; /stats 7d|30d — период; /stats last 10 — последние N.
@@ -2965,17 +3090,19 @@ def _stats_command_reply(text: str) -> str:
     hint = "Доступно: /stats, /stats 7d, /stats 30d, /stats last 10"
     try:
         if len(parts) == 1:
-            return _alert_stats.format_stats()
+            return _stats_with_strategy(_alert_stats.format_stats())
         if len(parts) == 2 and parts[1].lower() in {"7d", "30d"}:
-            return _alert_stats.format_stats(period=parts[1].lower())
+            return _stats_with_strategy(
+                _alert_stats.format_stats(period=parts[1].lower())
+            )
         if (
             len(parts) >= 3
             and parts[1].lower() == "last"
             and str(parts[2]).isdigit()
         ):
             n = max(1, min(50, int(parts[2])))
-            return _alert_stats.format_stats_last(n)
-        return _alert_stats.format_stats() + "\n\n" + html.escape(hint)
+            return _stats_with_strategy(_alert_stats.format_stats_last(n))
+        return _stats_with_strategy(_alert_stats.format_stats()) + "\n\n" + html.escape(hint)
     except Exception as exc:
         print(f"[warn] /stats: {exc}")
         return "Не удалось посчитать статистику. Попробуй позже."
@@ -3910,7 +4037,7 @@ def run_bot() -> None:
     _alert_memory.load_alert_memory()
     _alert_stats.load_alert_log()
     settings = load_bot_settings()
-    boot_tfs = normalize_signal_tfs(settings["signal_tfs"])
+    boot_tfs = effective_signal_tfs(settings["signal_tfs"])
     print(
         f"поиск: {', '.join(boot_tfs)} | "
         f"CSV: {', '.join(data_tfs_needed(boot_tfs))} | "
@@ -3949,7 +4076,7 @@ def run_bot() -> None:
             settings = load_bot_settings()
             if settings["paused"]:
                 continue
-            sleep_tfs = normalize_signal_tfs(settings["signal_tfs"])
+            sleep_tfs = effective_signal_tfs(settings["signal_tfs"])
             cadence = scan_cadence_tf(sleep_tfs)
             sleep_seconds = seconds_until_next_selected_candles(sleep_tfs)
             print(

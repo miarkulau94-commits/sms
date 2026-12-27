@@ -8,7 +8,7 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 
 - **1155** пар с локальными CSV (USDT-M).
 - **4723** SMS-сделки на 1h: WR **50.31%**, expectancy **0.382 R**, P&L **$4,986**.
-- **395** unit-тест (`pytest -q`).
+- **387** unit-тест (`pytest -q`).
 - **4** бэктест-эксперимента задокументированы в [RESEARCH_REPORT.md](RESEARCH_REPORT.md).
 - Production-ready: pause cache, антиспам, backoff **2→4→8**, retry `RequestTimeout`.
 
@@ -36,7 +36,7 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 
 Данные **всегда** качаются по 1h/4h/1d; в Telegram меняются ТФ поиска, пауза, пивоты и лимит отклонения от Entry.
 
-**Дефолт:** поиск **1h+4h**, алерты только **снайперский SMS**, пивоты **10/1**, отклонение Entry ≤ **1%** (тикер BingX).
+**Сейчас:** алерт только **4h sniper SMS**, если deviation по тикеру **> 1%** и сила 1D **≥ 4**. Пивоты **10/1**. Старый лимит «не дальше 1%» при этом фильтре не режет сигнал: иначе deviation > 1% никогда не прошёл бы. Бэктест считал deviation по close алерта; live берёт тикер.
 
 ## Telegram-управление
 
@@ -47,7 +47,7 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 
 | Команда в Меню (слева подсказка) | Действие |
 |----------------------------------|----------|
-| 📊 `/status` | пауза, ТФ, пивоты, Pause cache, Alert memory, до след. скана |
+| 📊 `/status` | пауза, ТФ, фильтр стратегии, пивоты, Pause cache, Alert memory, до след. скана |
 | 📈 `/stats` | live-статистика алертов (WR% / R gross); без confirm |
 | ⏸ `/pause` | стоп сканов (процесс жив) |
 | ▶️ `/resume` | снять паузу |
@@ -104,7 +104,7 @@ Telegram-бот для сканирования USDT-M perpetual фьючерс�
 3. В начале скана (после prune): `update_outcomes` по open-алертам → лог `[info] stats: updated N open (…)`.  
 4. По умолчанию только **снайперский SMS** на выбранных ТФ; Pivot L/R; антиспам 1 монета / `ANTISPAM_HOURS` (дефолт 24ч, переживает рестарт).  
 5. Сигнал только с **последней** закрытой свечи ТФ (`only_last`: confirm == last bar).  
-6. Перед алертом: `fetch_ticker.last` vs Entry — если отклонение > лимита, сигнал пропускается.  
+6. Перед алертом фильтр стратегии: только 4h sniper, сила 1D ≥ 4, deviation тикера строго > 1%. Сигнал с deviation ≤ 1% или слабой/короткой 1D не уходит.  
 7. После успешной отправки: `log_alert` → `data/alert_log.json` (см. Live stats).  
 8. **Умный сон** до ближайшей свечи среди выбранных ТФ **+ 60 сек**.  
 9. В алерте: **таймфрейм сигнала**, режим поиска бота, цена сейчас и отклонение от Entry.
@@ -224,6 +224,7 @@ pytest -q
 | Universe top200 CMC | `test_universe.py` |
 | Антиспам `alert_memory.json` | `test_alert_memory.py`, `test_scan.py` |
 | Live stats `alert_log.json` / `/stats` | `test_alert_stats.py`, `test_bot_control.py`, `test_scan.py` |
+| Фильтр 4h sniper + deviation > 1% + сила 1D ≥ 4 | `test_sniper_quality.py` |
 
 ## Research & Validation
 
@@ -318,16 +319,16 @@ requirements.txt
 ## Live stats (alert_log.json)
 
 Live-учёт алертов после отправки в Telegram: исходы TP/SL/expired/`no_fill` по CSV, команда `/stats`.  
-`/status` **не** менялся (статус настроек отдельно).
+`/status` показывает фильтр стратегии: `4h sniper + deviation > 1% + сила 1D ≥ 4`.
 
 - **Модуль:** `alert_stats.py`. Файл: `data/alert_log.json` (**не в git**). При старте `load_alert_log()`; в начале каждого скана (после prune, до цикла по монетам) — `update_outcomes(refresh_fn=update_data)`.  
-- **`log_alert`** после успешного `send_telegram_alert` + `mark_alert_sent`: `symbol`, `tf`, `direction`, `entry`, `sl`, `tp`, `type`, `wick`, `funding`, `alert_filter`, `universe_mode` (те же, что при отправке; дефолт `sniper_sms` / `all`), `created_at_ms`, `id = symbol_tf_created_at_ms`.  
+- **`log_alert`** после успешного `send_telegram_alert` + `mark_alert_sent`: `symbol`, `tf`, `direction`, `entry`, `sl`, `tp`, `type`, `wick`, `funding`, `alert_filter`, `universe_mode` (те же, что при отправке; дефолт `sniper_sms` / `all`), `created_at_ms`, `id = symbol_tf_created_at_ms`, плюс `strategy_filter`, `entry_deviation_pct`, `trend_strength`.  
 - **Касание entry** (как `--limit-entry` в бэктесте, но бары **строго после** `created_at_ms`): long — `low <= entry`; short — `high >= entry`; окно fill — первые **N** баров (`N = 24/18/10` для 1h/4h/1d). Нет касания и баров `< N` → `open`. Нет касания за N баров → **`no_fill`** (`r_multiple=None`, не входит в WR/expectancy). Early-cancel по TP/SL до fill нет.  
 - **После fill:** TP/SL на барах `entry_bar … entry_bar+N-1` (бар входа включён; оба на одной свече → **`hit_sl`**). Hold не закрыт → `open`. Expired: R от close последнего бара hold.  
 - **`update_outcomes`:** только open; refresh → DataFrame / `None` или exception (open остаётся). Лимит refresh: **`MAX_OPEN_REFRESH=50`**. Лог: `[info] stats: updated N open (M TP, K SL, L expired, X no_fill)`.  
 - **Метрики:** WR% = `tp / (tp + sl)`; expectancy = mean R по `tp + sl + expired` (без `no_fill`); fill rate = `filled / (filled + no_fill)` или **`n/a`**, если знаменатель 0. Open в fill rate не входит.  
 - **\* R gross, без комиссий и проскальзывания** — сноска в тексте `/stats` и здесь. P&L в $ не считается.  
-- **`/stats`** (без confirm): заголовок `📊 Live stats · всё время` / `· 7 дней` / `· 30 дней`; `Сигналов: N`; TP/SL/Open всегда, Exp/No-fill только если >0; `WR | E | Fill`. `/stats 7d`, `/stats 30d`, `/stats last 10` (список `1. BTC 1h ↑ · TP +1.88R · дата`). Неизвестный аргумент → сводка + подсказка. **По ТФ**; **По типу** только если типов >1; **По фильтру алертов** и **По вселенной** отдельно, каждый блок только если уникальных значений >1.  
+- **`/stats`** (без confirm): сверху строка фильтра стратегии; заголовок `📊 Live stats · всё время` / `· 7 дней` / `· 30 дней`; `Сигналов: N`; TP/SL/Open всегда, Exp/No-fill только если >0; `WR | E | Fill`. `/stats 7d`, `/stats 30d`, `/stats last 10` (список `1. BTC 1h ↑ · TP +1.88R · дата`). Неизвестный аргумент → сводка + подсказка. **По ТФ**; **По типу** только если типов >1; **По фильтру алертов** и **По вселенной** отдельно, каждый блок только если уникальных значений >1.  
 - **Старые записи** без `no_fill` не падают. Сброс `alert_log.json` — **вручную** (`mv` + restart), не в коде.  
 - **Prune при save:** если записей >1000 — удалять старые **closed** (включая `no_fill`); **open не трогать**. Если open >1000 — prune не делаем.
 

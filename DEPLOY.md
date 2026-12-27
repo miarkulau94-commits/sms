@@ -325,7 +325,7 @@ systemctl status sms-bot --no-pager
 
 1. Открой чат с ботом → кнопка **Меню** слева внизу.  
 2. В списке должны быть **наши** пункты с эмодзи (не `/long` `/trap` и т.п. — это чужой/старый список).  
-3. `/status` — ТФ, **тип алертов**, CSV, **каденс**, pivots, deviation, Pause cache, Alert memory, до скана (RPS в `/status` не показывается).  
+3. `/status` — ТФ, **тип алертов**, CSV, **каденс**, pivots, **фильтр стратегии** (`4h sniper + deviation > 1% + сила 1D ≥ 4`), Pause cache, Alert memory, до скана (RPS в `/status` не показывается). Поиск при этом фильтре идёт только на 4h.  
    После pull: `grep -E '^GLOBAL_RPS_LIMIT=' /root/sms/.env` — должно быть `4` или ключ отсутствует (дефолт 4). Если `=5` — поставить `=4` и `systemctl restart sms-bot`.  
    В `journalctl -u sms-bot -f`: при `100410` должно быть `[info] rate limit retry N/3 sleep X.XXs` (ccxt бросает `OperationFailed`). `[warn] rate limit retry failed after 3 retries` — редко. `[ошибка] update_data(...): OperationFailed: ...100410` после фикса не должен идти пачками. На деплое `85e27b6` backoff стартовал сразу (`1/3 sleep 2.44s`, `2/3 sleep 4.10s`).  
    `RequestTimeout`: один повтор `[info] request timeout retry 1/1 sleep 2s: <symbol> <tf>`; второй timeout → `[skip] неполные данные`. Parse failed 109415: `fallback 60m` (`PAUSE_PARSE_FAILED_FALLBACK_MIN`, дефолт 60; ключ в `.env` не обязателен).  
